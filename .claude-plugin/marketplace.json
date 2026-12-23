@@ -1,0 +1,15 @@
+{
+  "name": "phf-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use phf-rattle, proved perfect hash maps for Rattle: a lookup gives exactly the entry with that key, or none, and the generator's tables are checked.",
+  "plugins": [
+    {
+      "name": "phf-rattle",
+      "source": "./",
+      "description": "Use phf-rattle, proved perfect hash maps for Rattle: a lookup gives exactly the entry with that key, or none, and the generator's tables are checked."
+    }
+  ]
+}

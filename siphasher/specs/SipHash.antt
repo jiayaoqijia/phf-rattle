@@ -1,0 +1,138 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- SipHash, as Jean-Philippe Aumasson and Daniel J. Bernstein define it in "SipHash: a fast short-input PRF" (2012),
+-- section 2. A word is a number below 2 ^ 64, and a message is a list of bytes.
+--
+-- This file is all that a reader has to compare with the paper.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.Bool use eqb
+from native.List use drop, length, replicate, take
+from std.Bool use Bool, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+-- ---- Words
+
+abbrev pub add : ℕ → ℕ → ℕ
+add x y = (x + y) % 2 ^ 64
+
+-- Moves the bits of `x` up by `n` places. Those that fall out come in again below.
+abbrev pub rotate : (n x : ℕ) → ℕ
+rotate n x = (x * 2 ^ n + x / 2 ^ (64 - n)) % 2 ^ 64
+
+-- The word that up to 8 bytes make, the lowest first: the first byte, plus 256 times the number of the rest.
+abbrev pub word : List ℕ → ℕ
+word bytes = of_little_endian bytes % 2 ^ 64
+
+-- The four words of the state
+pub record Words : Type 0 where
+  pub v0 : ℕ
+  pub v1 : ℕ
+  pub v2 : ℕ
+  pub v3 : ℕ
+
+-- ---- SipRound: additions, rotations and xors, as in figure 2.2
+
+unfoldable pub sip_round : Words → Words
+sip_round v =
+    let a0 : ℕ = add v.v0 v.v1 in
+    let a1 : ℕ = bit_xor (rotate 13 v.v1) a0 in
+    let a2 : ℕ = add v.v2 v.v3 in
+    let a3 : ℕ = bit_xor (rotate 16 v.v3) a2 in
+    let b0 : ℕ = add (rotate 32 a0) a3 in
+    let b3 : ℕ = bit_xor (rotate 21 a3) b0 in
+    let b2 : ℕ = add a2 a1 in
+    let b1 : ℕ = bit_xor (rotate 17 a1) b2 in
+    record { v0 = b0; v1 = b1; v2 = rotate 32 b2; v3 = b3 }
+
+unfoldable pub rounds : (count : ℕ) → Words → Words
+rounds zero v = v
+rounds (suc n) v = rounds n (sip_round v)
+
+-- ---- Step 1 of section 2: initialization, from the two words of the key
+
+abbrev pub start : (k0 k1 : ℕ) → Words
+start k0 k1 = record {
+  v0 = bit_xor k0 0x736f6d6570736575;
+  v1 = bit_xor k1 0x646f72616e646f6d;
+  v2 = bit_xor k0 0x6c7967656e657261;
+  v3 = bit_xor k1 0x7465646279746573;
+}
+
+-- ---- Step 2: compression
+
+-- The message, then bytes of 0, and then its length modulo 256, so that all of it is a multiple of 8 bytes
+abbrev pub padded : List ℕ → List ℕ
+padded message = message ++ replicate (7 - length message % 8) 0 ++ [ length message % 256 ]
+
+-- Each 8 bytes are a word.
+unfoldable pub words : List ℕ → List ℕ
+words (a ∷ b ∷ c ∷ d ∷ e ∷ f ∷ g ∷ h ∷ rest) = word [ a, b, c, d, e, f, g, h ] ∷ words rest
+words _ = []
+
+-- One word is xored into `v3`, stirred in by `c` rounds, and xored into `v0`.
+unfoldable pub compress : (c m : ℕ) → Words → Words
+compress c m v =
+    let stirred : Words = rounds c (record v { v3 = bit_xor v.v3 m }) in
+    record stirred { v0 = bit_xor stirred.v0 m }
+
+unfoldable pub absorb : (c : ℕ) → List ℕ → Words → Words
+absorb _ [] v = v
+absorb c (m ∷ rest) v = absorb c rest (compress c m v)
+
+-- ---- Step 3: finalization, with `d` rounds
+
+abbrev pub all_xor : Words → ℕ
+all_xor v = bit_xor (bit_xor (bit_xor v.v0 v.v1) v.v2) v.v3
+
+unfoldable pub finalize : (d : ℕ) → Words → ℕ
+finalize d v = all_xor (rounds d (record v { v2 = bit_xor v.v2 0xff }))
+
+-- SipHash-c-d
+abbrev pub siphash : (c d k0 k1 : ℕ) (message : List ℕ) → ℕ
+siphash c d k0 k1 message = finalize d (absorb c (words (padded message)) (start k0 k1))
+
+-- A key is also given as 16 bytes.
+abbrev pub key_word : (index : ℕ) (key : List ℕ) → ℕ
+key_word index key = word (take 8 (drop (8 * index) key))
+
+abbrev pub key_bytes : (k0 k1 : ℕ) → List ℕ
+key_bytes k0 k1 = little_endian 8 k0 ++ little_endian 8 k1
+
+-- ---- With a hash of 128 bits
+--
+-- This is not in the paper. It is what the authors' own program does (`siphash.c` in
+-- https://github.com/veorq/SipHash): one more xor at the start, another number at the end, and `d` more rounds for the
+-- second half of the hash.
+
+abbrev pub start_wide : (k0 k1 : ℕ) → Words
+start_wide k0 k1 = record (start k0 k1) { v1 = bit_xor (bit_xor k1 0x646f72616e646f6d) 0xee }
+
+unfoldable pub first_half : (d : ℕ) → Words → Words
+first_half d v = rounds d (record v { v2 = bit_xor v.v2 0xee })
+
+unfoldable pub second_half : (d : ℕ) → Words → Words
+second_half d v = rounds d (record v { v1 = bit_xor v.v1 0xdd })
+
+pub record Hash : Type 0 where
+  pub h1 : ℕ
+  pub h2 : ℕ
+
+abbrev pub same_hash : Hash → Hash → Bool
+same_hash a b = eqb a.h1 b.h1 && eqb a.h2 b.h2
+
+-- Both halves as one number, and back
+abbrev pub number_of : Hash → ℕ
+number_of hash = hash.h1 + hash.h2 * 2 ^ 64
+
+abbrev pub hash_of : ℕ → Hash
+hash_of number = record { h1 = number % 2 ^ 64; h2 = number / 2 ^ 64 }
+
+abbrev pub finalize_wide : (d : ℕ) → Words → Hash
+finalize_wide d v =
+    let first : Words = first_half d v in record { h1 = all_xor first; h2 = all_xor (second_half d first) }
+
+abbrev pub siphash128 : (c d k0 k1 : ℕ) (message : List ℕ) → Hash
+siphash128 c d k0 k1 message = finalize_wide d (absorb c (words (padded message)) (start_wide k0 k1))

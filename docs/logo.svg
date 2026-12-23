@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="phf-rattle: keys that each go to a slot of their own, with a check mark">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="#7fa7ff">
+    <circle cx="30" cy="36" r="7"/>
+    <circle cx="30" cy="64" r="7"/>
+    <circle cx="30" cy="92" r="7"/>
+  </g>
+  <g fill="none" stroke="#4f6fa8" stroke-width="4" stroke-linecap="round">
+    <path d="M38 36 C58 36 62 92 82 92"/>
+    <path d="M38 64 C58 64 62 36 82 36"/>
+    <path d="M38 92 C58 92 62 64 82 64"/>
+  </g>
+  <g fill="none" stroke="#7fa7ff" stroke-width="5" stroke-linejoin="round">
+    <rect x="84" y="27" width="22" height="18" rx="3"/>
+    <rect x="84" y="55" width="22" height="18" rx="3"/>
+    <rect x="84" y="83" width="22" height="18" rx="3"/>
+  </g>
+  <path d="M89 64 L94 69 L102 59" fill="none" stroke="#5fe3a1" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

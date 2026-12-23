@@ -1,0 +1,250 @@
+// Copyright 2026 The phf-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What `phf_generator` has: the search for displacements by the algorithm CHD ("hash, displace, and compress", by
+//! Belazzougui, Botelho and Dietzfelbinger), with the crate's seeds and order, so that it gives the crate's tables.
+//!
+//! The keys go into buckets of about three by their `g`. The largest buckets come first, and each takes the first
+//! displacements (d1, d2) that put all its keys on free places. A key of the hash function for which some bucket finds
+//! none is dropped, and the next one is tried. Nothing proves that the search succeeds; whatever it gives is checked
+//! before it is given, and that check is proved.
+
+use crate::shared::{displace, hash, HashKey, Hashes, PhfHash};
+
+ghost { from native.List use get_elem? };
+
+/// Keys in a bucket, on average
+const DEFAULT_LAMBDA: usize = 3;
+/// The seed of the keys that are tried
+const FIXED_SEED: u64 = 1234567890;
+/// A place that no key has yet
+const EMPTY_SLOT: usize = 18446744073709551615;
+
+/// The tables for a list of keys: the key of the hash function, the displacements of each bucket, and for each place
+/// the number of the key that it holds.
+#[derive(Drop)]
+pub struct HashState {
+    pub key: HashKey,
+    pub disps: Vec<(u32, u32)>,
+    pub map: Vec<usize>,
+}
+
+/// The next word of wyrand, as `fastrand::Rng::u64(..)` gives it
+#[inline]
+fn next_key(state: &mut u64) -> u64 {
+    let s = state.wrapping_add(0x2d35_8dcc_aa6c_78a5);
+    *state = s;
+    let t = (s as u128) * ((s ^ 0x8bb8_4b93_962e_acc9) as u128);
+    ((t % 0x1_0000_0000_0000_0000) as u64) ^ ((t >> 64) as u64)
+}
+
+/// The tables for the keys, by the crate's search. Like the crate, it tries keys of the hash function until one works,
+/// so it doesn't end if none does, as for a list with the same key twice.
+pub fn generate_hash<H: PhfHash>(entries: &[H]) -> HashState
+    total_if { ⊥ }
+    ensures { specs.Generated H-PhfHash.encoding entries.now result.key result.disps result.map }
+{
+    let mut seeds = FIXED_SEED;
+    loop {
+        let key = next_key(&mut seeds);
+        match try_key(entries, key) {
+            Some(state) => return state,
+            None => {}
+        }
+    }
+}
+
+/// The tables for the keys, by the crate's search, if one of the first `tries` keys of the hash function works
+pub fn try_generate_hash<H: PhfHash>(entries: &[H], tries: usize) -> Option<HashState>
+    ensures { (s : _) → result ≡ Some s → specs.Generated H-PhfHash.encoding entries.now s.key s.disps s.map }
+{
+    let mut seeds = FIXED_SEED;
+    let mut n: usize = 0;
+    while n < tries {
+        let key = next_key(&mut seeds);
+        match try_key(entries, key) {
+            Some(state) => return Some(state),
+            None => {}
+        }
+        n += 1;
+    }
+    None
+}
+
+/// The tables for one key of the hash function, if the search finds them and they pass the check
+fn try_key<H: PhfHash>(entries: &[H], key: HashKey) -> Option<HashState>
+    ensures { (s : _) → result ≡ Some s → specs.Generated H-PhfHash.encoding entries.now s.key s.disps s.map }
+{
+    let mut hashes: Vec<Hashes> = Vec::new();
+    for entry in entries {
+        hashes.push(hash(entry, &key));
+    }
+    match search(&hashes) {
+        Some((disps, map)) => {
+            if is_generated(entries, key, &disps, &map) {
+                Some(HashState { key, disps, map })
+            } else {
+                None
+            }
+        }
+        None => None,
+    }
+}
+
+/// Whether the place of each key names it in `map`
+fn is_generated<H: PhfHash>(entries: &[H], key: HashKey, disps: &Vec<(u32, u32)>, map: &Vec<usize>) -> bool
+    ensures { result ≡ true → specs.Generated H-PhfHash.encoding entries.now key disps.now map.now }
+{
+    let n = entries.len();
+    if map.len() != n {
+        return false;
+    }
+    if n == 0 {
+        return true;
+    }
+    if (disps.len() % 0x1_0000_0000) == 0 || (n % 0x1_0000_0000) == 0 {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < n {
+        let hashes = hash(&entries[i], &key);
+        let place = crate::shared::get_index(&hashes, disps.as_slice(), n) as usize;
+        if n <= place || map[place] != i {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The crate's search for one key of the hash function: the displacements of the buckets, and the key of each place.
+/// Each read is guarded by the length of what it reads, so that it needs nothing proved about the tables.
+fn search(hashes: &Vec<Hashes>) -> Option<(Vec<(u32, u32)>, Vec<usize>)> {
+    let table_len = hashes.len();
+    if 0xffff_fffe < table_len {
+        return None;
+    }
+    let buckets_len = (table_len + DEFAULT_LAMBDA - 1) / DEFAULT_LAMBDA;
+    if buckets_len == 0 {
+        return Some((Vec::new(), Vec::new()));
+    }
+    // The keys of each bucket, one after another in `bucket_keys`, from `starts`
+    let mut lens: Vec<usize> = Vec::new();
+    let mut starts: Vec<usize> = Vec::new();
+    let mut cursors: Vec<usize> = Vec::new();
+    let mut disps: Vec<(u32, u32)> = Vec::new();
+    for _ in 0..buckets_len {
+        lens.push(0);
+        starts.push(0);
+        cursors.push(0);
+        disps.push((0, 0));
+    }
+    let mut key_buckets: Vec<usize> = Vec::new();
+    let mut bucket_keys: Vec<usize> = Vec::new();
+    let mut map: Vec<usize> = Vec::new();
+    let mut try_map: Vec<u64> = Vec::new();
+    let b32 = buckets_len as u32;
+    for h in hashes.as_slice() {
+        let bucket = (h.g % b32) as usize;
+        key_buckets.push(bucket);
+        if bucket < lens.len() {
+            lens[bucket] = lens[bucket].saturating_add(1);
+        }
+        bucket_keys.push(0);
+        map.push(EMPTY_SLOT);
+        try_map.push(0);
+    }
+    let mut start: usize = 0;
+    for b in 0..buckets_len {
+        if b < lens.len() && b < starts.len() && b < cursors.len() {
+            starts[b] = start;
+            cursors[b] = start;
+            start = start.saturating_add(lens[b]);
+        }
+    }
+    for i in 0..key_buckets.len() {
+        let bucket = key_buckets[i];
+        if bucket < cursors.len() {
+            let at = cursors[bucket];
+            if at < bucket_keys.len() {
+                bucket_keys[at] = i;
+            }
+            cursors[bucket] = at.saturating_add(1);
+        }
+    }
+    // The buckets from the largest down, and in their order among those of a size
+    let mut largest: usize = 0;
+    for &len in lens.as_slice() {
+        if largest < len {
+            largest = len;
+        }
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut size = largest.saturating_add(1);
+    while 0 < size {
+        size -= 1;
+        for b in 0..lens.len() {
+            if lens[b] == size {
+                order.push(b);
+            }
+        }
+    }
+    let n32 = table_len as u32;
+    let mut generation: u64 = 0;
+    let mut values_to_add: Vec<(usize, usize)> = Vec::new();
+    for &bucket in order.as_slice() {
+        if lens.len() <= bucket || starts.len() <= bucket || disps.len() <= bucket {
+            return None;
+        }
+        let from = starts[bucket];
+        let count = lens[bucket];
+        let mut placed = false;
+        let mut d1: u32 = 0;
+        while !placed && d1 < n32 {
+            let mut d2: u32 = 0;
+            while !placed && d2 < n32 {
+                values_to_add.clear();
+                generation = generation.wrapping_add(1);
+                let mut fits = true;
+                let mut q: usize = 0;
+                while fits && q < count {
+                    let at = from.saturating_add(q);
+                    if bucket_keys.len() <= at {
+                        return None;
+                    }
+                    let key = bucket_keys[at];
+                    if hashes.len() <= key {
+                        return None;
+                    }
+                    let h = hashes[key];
+                    let idx = (displace(h.f1, h.f2, d1, d2) % n32) as usize;
+                    if map.len() <= idx || try_map.len() <= idx {
+                        return None;
+                    }
+                    if map[idx] != EMPTY_SLOT || try_map[idx] == generation {
+                        fits = false;
+                    } else {
+                        try_map[idx] = generation;
+                        values_to_add.push((idx, key));
+                    }
+                    q += 1;
+                }
+                if fits && bucket < disps.len() {
+                    disps[bucket] = (d1, d2);
+                    for &(idx, key) in values_to_add.as_slice() {
+                        if idx < map.len() {
+                            map[idx] = key;
+                        }
+                    }
+                    placed = true;
+                }
+                d2 += 1;
+            }
+            d1 += 1;
+        }
+        if !placed {
+            return None;
+        }
+    }
+    Some((disps, map))
+}

@@ -1,0 +1,54 @@
+// Copyright 2026 The phf-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A map written ahead by `codegen`, and one made when the program starts.
+
+use phf::generator::generate_hash;
+use phf::{Map, OrderedMap, PhfHash};
+
+mod colors;
+
+/// Whether the entries i and j of a map have the same key. In a map that passes its check, that is only so for i = j;
+/// the proof takes `valid-distinct` from phf-rattle's lemmas.
+fn same_key(map: &Map<&str, usize>, i: usize, j: usize) -> bool
+    ensures { result ≡ true → i ≡ j }
+{
+    if !map.check() {
+        return false;
+    }
+    let entries = map.entries();
+    if entries.len() <= i || entries.len() <= j {
+        return false;
+    }
+    entries[i].0.phf_eq(&entries[j].0)
+}
+
+#[unconfined]
+fn main() {
+    let colors = colors::colors();
+    println!("{} colors, written ahead", colors.len());
+    for name in ["red", "green", "blue", "pink"] {
+        match colors.get(&name) {
+            Some(n) => println!("{}: {}", name, n),
+            None => println!("{}: none", name),
+        }
+    }
+    println!("entries 0 and 1 have the same key: {}", same_key(&colors, 0, 1));
+
+    let days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    let state = generate_hash(&days);
+    let mut numbered: Vec<(&str, usize)> = Vec::new();
+    for i in 0..days.len() {
+        numbered.push((days[i], i));
+    }
+    let week = OrderedMap { key: state.key, disps: state.disps.as_slice(), idxs: state.map.as_slice(), entries: numbered.as_slice() };
+    println!("a week, made now: {} days, checked: {}", week.len(), week.check());
+    match week.get_index(&"fri") {
+        Some(i) => println!("fri is day {}", i),
+        None => println!("fri: none"),
+    }
+    match week.get(&"xyz") {
+        Some(i) => println!("xyz: {}", i),
+        None => println!("xyz: none"),
+    }
+}

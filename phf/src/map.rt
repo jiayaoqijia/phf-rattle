@@ -1,0 +1,148 @@
+// Copyright 2026 The phf-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! An immutable map whose keys are known ahead: each entry stands at the place that its key's hash gives.
+
+use crate::shared::{get_index, hash, HashKey, PhfHash};
+
+ghost { from native.List use get_elem? };
+
+/// A map from the tables that the generator made. The fields are public, as in the crate, so that a program can write
+/// a map as constant data; `specs.Valid` says when they are right, and `check` tests it.
+#[derive(Drop)]
+pub struct Map<'a, K: 'a, V: 'a> {
+    pub key: HashKey,
+    pub disps: &'a [(u32, u32)],
+    pub entries: &'a [(K, V)],
+}
+
+impl<'a, K: PhfHash, V> Map<'a, K, V> {
+    /// An empty map
+    #[inline]
+    pub fn new() -> Map<'a, K, V>
+        ensures { (length result.disps.now ≡ 0) × (length result.entries.now ≡ 0) }
+    {
+        Map { key: 0, disps: &[], entries: &[] }
+    }
+
+    /// The number of entries
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.entries.now }
+    {
+        self.entries.len()
+    }
+
+    /// Whether there is no entry
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.entries.now) 0 }
+    {
+        self.entries.len() == 0
+    }
+
+    /// The entry of the key. What it gives is always an entry of the map with that key; if the map is right, it finds
+    /// the entry whenever there is one. It reads no place outside the tables, also when they are wrong.
+    pub fn get_entry(&self, key: &K) -> Option<&'a (K, V)>
+        ensures entry {
+            (e : _) → result ≡ Some e → (i : ℕ) × (get_elem? self.now.entries.now i ≡ Some e.now) × (e.now.0 ≡ key.now)
+        }
+        ensures found {
+            specs.Valid K-PhfHash.encoding self.now.key self.now.disps.now self.now.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.entries.now i ≡ Some e → e.0 ≡ key.now
+              → (r : _) × (result ≡ Some r) × (r.now ≡ e)
+        }
+    {
+        let count = self.disps.len() % 0x1_0000_0000;
+        let len = self.entries.len() % 0x1_0000_0000;
+        if count == 0 || len == 0 {
+            return None;
+        }
+        let hashes = hash(key, &self.key);
+        let index = get_index(&hashes, self.disps, self.entries.len()) as usize;
+        if index < self.entries.len() {
+            let entry = &self.entries[index];
+            if entry.0.phf_eq(key) {
+                return Some(entry);
+            }
+        }
+        None
+    }
+
+    /// The value of the key, as `get_entry` finds it
+    pub fn get(&self, key: &K) -> Option<&'a V>
+        ensures entry {
+            (v : _) → result ≡ Some v → (i : ℕ) × (get_elem? self.now.entries.now i ≡ Some (key.now, v.now))
+        }
+        ensures found {
+            specs.Valid K-PhfHash.encoding self.now.key self.now.disps.now self.now.entries.now
+              → (i : ℕ) → (v : _) → get_elem? self.now.entries.now i ≡ Some (key.now, v)
+              → (r : _) × (result ≡ Some r) × (r.now ≡ v)
+        }
+    {
+        match self.get_entry(key) {
+            Some(entry) => Some(&entry.1),
+            None => None,
+        }
+    }
+
+    /// The key of the map that is the same as `key`, as `get_entry` finds it
+    pub fn get_key(&self, key: &K) -> Option<&'a K>
+        ensures entry { (k : _) → result ≡ Some k → k.now ≡ key.now }
+        ensures found {
+            specs.Valid K-PhfHash.encoding self.now.key self.now.disps.now self.now.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.entries.now i ≡ Some e → e.0 ≡ key.now
+              → (r : _) × (result ≡ Some r)
+        }
+    {
+        match self.get_entry(key) {
+            Some(entry) => Some(&entry.0),
+            None => None,
+        }
+    }
+
+    /// Whether the map has the key, as `get_entry` finds it
+    pub fn contains_key(&self, key: &K) -> bool
+        ensures entry { result ≡ true → (i : ℕ) × (e : _) × (get_elem? self.now.entries.now i ≡ Some e) × (e.0 ≡ key.now) }
+        ensures found {
+            specs.Valid K-PhfHash.encoding self.now.key self.now.disps.now self.now.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.entries.now i ≡ Some e → e.0 ≡ key.now → result ≡ true
+        }
+    {
+        match self.get_entry(key) {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// The entries, in the order of their places; a `for` loop goes through them.
+    #[inline]
+    pub fn entries(&self) -> &'a [(K, V)]
+        ensures { result.now ≡ self.now.entries.now }
+    {
+        self.entries
+    }
+
+    /// Whether the map is right: each entry at the place of its key. It hashes every key once.
+    pub fn check(&self) -> bool
+        ensures { result ≡ true → specs.Valid K-PhfHash.encoding self.now.key self.now.disps.now self.now.entries.now }
+    {
+        let count = self.disps.len() % 0x1_0000_0000;
+        let len = self.entries.len() % 0x1_0000_0000;
+        if self.entries.len() == 0 {
+            return true;
+        }
+        if count == 0 || len == 0 {
+            return false;
+        }
+        let mut j: usize = 0;
+        while j < self.entries.len() {
+            let hashes = hash(&self.entries[j].0, &self.key);
+            if get_index(&hashes, self.disps, self.entries.len()) as usize != j {
+                return false;
+            }
+            j += 1;
+        }
+        true
+    }
+}

@@ -1,0 +1,38 @@
+-- Copyright 2026 The phf-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- When a map is right, no key stands twice, and what the generator gives is right.
+
+from RattleGenerated.Prelude use List, Some, ℕ, ◌≡◌, length
+from std.Path use ap, sym, ◌∙◌
+from native.List use get_elem?
+from Rattle.phf.specs use Generated, OrderedValid, Valid, place_of
+
+-- In a map that is right, no key stands twice: two entries with the same key are one.
+pub valid-distinct : {K V : Type 0} (enc : K → List ℕ) (key : ℕ) (disps : List (ℕ × ℕ)) (entries : List (K × V))
+    (i j : ℕ) (a b : K × V)
+    → Valid enc key disps entries → get_elem? entries i ≡ Some a → get_elem? entries j ≡ Some b → a.0 ≡ b.0 → i ≡ j
+valid-distinct enc key disps entries i j a b valid at_a at_b same =
+    sym (valid i a at_a).1
+      ∙ ap (λ k. place_of key disps (length entries) (enc k)) same
+      ∙ (valid j b at_b).1
+
+-- The same in an ordered map that is right
+pub ordered-distinct : {K V : Type 0} (enc : K → List ℕ) (key : ℕ) (disps : List (ℕ × ℕ)) (idxs : List ℕ)
+    (entries : List (K × V)) (i j : ℕ) (a b : K × V)
+    → OrderedValid enc key disps idxs entries → get_elem? entries i ≡ Some a → get_elem? entries j ≡ Some b → a.0 ≡ b.0
+    → i ≡ j
+ordered-distinct enc key disps idxs entries i j a b valid at_a at_b same =
+    let named_a = (valid i a at_a).1 in
+    let named_b = (valid j b at_b).1 in
+    let both : Some i ≡ Some j =
+        sym named_a ∙ ap (λ k. get_elem? idxs (place_of key disps (length idxs) (enc k))) same ∙ named_b in
+    cc (both)
+
+-- What the generator gives is a right ordered map of the keys, in their order, with any values.
+pub generated-ordered : {K V : Type 0} (enc : K → List ℕ) (keys : List K) (key : ℕ) (disps : List (ℕ × ℕ))
+    (map : List ℕ) (entries : List (K × V))
+    → Generated enc keys key disps map
+    → ((i : ℕ) → (e : K × V) → get_elem? entries i ≡ Some e → get_elem? keys i ≡ Some e.0)
+    → OrderedValid enc key disps map entries
+generated-ordered enc keys key disps map entries gen keyed i e at = rw (gen.0) (gen.1 i e.0 (keyed i e at))

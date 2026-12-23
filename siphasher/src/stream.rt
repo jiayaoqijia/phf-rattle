@@ -1,0 +1,138 @@
+// Copyright 2026 The siphasher-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What a hasher does with the message, whether its hash has 64 bits or 128.
+
+use crate::rounds::{Rounds, Words, compress};
+use std::marker::{Model, PhantomData};
+
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
+
+/// All that a hasher holds. A contract sees it as `specs.Sip`.
+pub(crate) struct Stream<R: Rounds> {
+    pub(crate) k0: u64,
+    pub(crate) k1: u64,
+    pub(crate) v: Words,
+    /// The bytes since the last whole word, the first of them lowest.
+    tail: u64,
+    /// How many bytes came so far, modulo 2^64.
+    len: u64,
+    rounds: PhantomData<R>,
+}
+
+impl<R: Rounds> Clone for Stream<R> {
+    #[inline]
+    fn clone(&self) -> Stream<R> {
+        *self
+    }
+}
+
+impl<R: Rounds> Copy for Stream<R> {}
+
+impl<R: Rounds> Model for Stream<R> {
+    ghost Value = { specs.Sip };
+    ghost Stream = { λ k0 k1 v tail len _. record { k0 = k0; k1 = k1; v = v; tail = tail; len = len } };
+}
+
+/// Up to 7 bytes as a number, the first of them lowest.
+#[inline]
+fn few_bytes(bytes: &[u8]) -> u64
+    requires { length bytes.now < 8 }
+    ensures { (little_endian (length bytes.now) result ≡ bytes.now) × (result < 2 ^ (8 * length bytes.now)) }
+{
+    let mut x = 0;
+    let mut shift = 0;
+    let mut rest = bytes;
+    if let Some((four, others)) = rest.split_first_chunk::<4>() {
+        x = u32::from_le_bytes(*four) as u64;
+        shift = 32;
+        rest = others;
+    }
+    if let Some((two, others)) = rest.split_first_chunk::<2>() {
+        x += (u16::from_le_bytes(*two) as u64) << shift;
+        shift += 16;
+        rest = others;
+    }
+    if let [byte, ..] = rest {
+        x += (*byte as u64) << shift;
+    }
+    x
+}
+
+impl<R: Rounds> Stream<R> {
+    #[inline]
+    pub(crate) fn fresh(k0: u64, k1: u64, v: Words) -> Stream<R>
+        ensures { result ≡ specs.fresh k0 k1 v }
+    {
+        Stream { k0, k1, v, tail: 0, len: 0, rounds: PhantomData }
+    }
+
+    /// Writes the `size` low bytes of `x`.
+    #[inline]
+    pub(crate) fn push(&mut self, x: u64, size: usize)
+        requires few { size ≤ 8 }
+        requires small { x < 2 ^ (8 * size) }
+        ensures { self.new ≡ specs.write R-Rounds.c (little_endian size x) self.old }
+    {
+        let place = self.len & 7;
+        let filled = self.tail.wrapping_add(x << (8 * place));
+        self.len = self.len.wrapping_add(size as u64);
+        if place + (size as u64) < 8 {
+            self.tail = filled;
+        } else {
+            self.v = compress::<R>(self.v, filled);
+            self.tail = (x >> 1) >> (63 - 8 * place);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn write(&mut self, bytes: &[u8])
+        ensures { self.new ≡ specs.write R-Rounds.c bytes.now self.old }
+    {
+        let shift = 8 * (self.len & 7);
+        let mut v = self.v;
+        let mut tail = self.tail;
+        let mut len = self.len;
+        let mut rest = bytes;
+        while let Some((chunk, others)) = rest.split_first_chunk::<8>() {
+            let x = u64::from_le_bytes(*chunk);
+            v = compress::<R>(v, tail.wrapping_add(x << shift));
+            tail = (x >> 1) >> (63 - shift);
+            len = len.wrapping_add(8);
+            rest = others;
+        }
+        self.v = v;
+        self.tail = tail;
+        self.len = len;
+        self.push(few_bytes(rest), rest.len());
+    }
+
+    /// The state after the last word, which has the length in its highest byte.
+    #[inline]
+    pub(crate) fn closed(&self) -> Words
+        ensures { result ≡ specs.closed R-Rounds.c self.now }
+    {
+        compress::<R>(self.v, self.tail.wrapping_add(self.len << 56))
+    }
+}
+
+/// The two words of a key.
+#[inline]
+pub(crate) fn key_words(key: &[u8; 16]) -> (u64, u64)
+    ensures { result ≡ (specs.key_word 0 key.now, specs.key_word 1 key.now) }
+{
+    let [a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7] = *key;
+    (
+        u64::from_le_bytes([a0, a1, a2, a3, a4, a5, a6, a7]),
+        u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]),
+    )
+}
+
+#[inline]
+pub(crate) fn key_bytes(k0: u64, k1: u64) -> [u8; 16]
+    ensures { result ≡ specs.key_bytes k0 k1 }
+{
+    let [a0, a1, a2, a3, a4, a5, a6, a7] = k0.to_le_bytes();
+    let [b0, b1, b2, b3, b4, b5, b6, b7] = k1.to_le_bytes();
+    [a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7]
+}

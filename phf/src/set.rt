@@ -1,0 +1,75 @@
+// Copyright 2026 The phf-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! An immutable set: a map whose values are `()`.
+
+use crate::map::Map;
+use crate::shared::PhfHash;
+
+ghost { from native.List use get_elem? };
+
+/// A set from the tables that the generator made, as a map to `()`
+#[derive(Drop)]
+pub struct Set<'a, T: 'a> {
+    pub map: Map<'a, T, ()>,
+}
+
+impl<'a, T: PhfHash> Set<'a, T> {
+    /// The number of elements
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.map.entries.now }
+    {
+        self.map.len()
+    }
+
+    /// Whether there is no element
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.map.entries.now) 0 }
+    {
+        self.map.is_empty()
+    }
+
+    /// The element of the set that is the same as `key`
+    pub fn get_key(&self, key: &T) -> Option<&'a T>
+        ensures entry { (k : _) → result ≡ Some k → k.now ≡ key.now }
+        ensures found {
+            specs.Valid T-PhfHash.encoding self.now.map.key self.now.map.disps.now self.now.map.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.map.entries.now i ≡ Some e → e.0 ≡ key.now
+              → (r : _) × (result ≡ Some r)
+        }
+    {
+        self.map.get_key(key)
+    }
+
+    /// Whether the set has the element
+    pub fn contains(&self, value: &T) -> bool
+        ensures entry {
+            result ≡ true → (i : ℕ) × (e : _) × (get_elem? self.now.map.entries.now i ≡ Some e) × (e.0 ≡ value.now)
+        }
+        ensures found {
+            specs.Valid T-PhfHash.encoding self.now.map.key self.now.map.disps.now self.now.map.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.map.entries.now i ≡ Some e → e.0 ≡ value.now → result ≡ true
+        }
+    {
+        self.map.contains_key(value)
+    }
+
+    /// The elements with their `()`, in the order of their places
+    #[inline]
+    pub fn entries(&self) -> &'a [(T, ())]
+        ensures { result.now ≡ self.now.map.entries.now }
+    {
+        self.map.entries()
+    }
+
+    /// Whether the set is right, as `Map::check`
+    pub fn check(&self) -> bool
+        ensures {
+            result ≡ true → specs.Valid T-PhfHash.encoding self.now.map.key self.now.map.disps.now self.now.map.entries.now
+        }
+    {
+        self.map.check()
+    }
+}

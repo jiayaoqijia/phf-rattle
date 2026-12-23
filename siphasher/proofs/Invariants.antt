@@ -1,0 +1,22 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the loop keeps: the rest of the bytes goes to a hasher with what the variables hold.
+from RattleGenerated.Prelude use ThisTarget
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+
+use Rattle.siphasher.crate.given {𝓁} as asked_for
+from Prim.Native.Nat use ◌%◌, ◌*◌
+from Rattle.siphasher.specs use write
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub stream-impl-Stream-R-write : (g : _) → asked_for.stream-impl-Stream-R-write-given g
+stream-impl-Stream-R-write g = record {
+  loop-rest = λ now.
+    (now.shift ≡ 8 * (now.len % 8))
+    × (write g.R-Rounds.c now.rest.now
+        (record { k0 = now.self.old.k0; k1 = now.self.old.k1; v = now.v; tail = now.tail; len = now.len })
+      ≡ write g.R-Rounds.c now.bytes.now now.self.old);
+  loop-rest-measure = λ now. length now.rest;
+}

@@ -1,0 +1,87 @@
+-- Copyright 2026 The phf-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌,
+    ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, length
+from native.List use get_elem?
+from Rattle.phf.specs use Fits, place_of
+from Rattle.phf.crate.given use
+    generator-search-given, generator-generate_hash-given, generator-try_generate_hash-given,
+    generator-is_generated-given, generator-try_key-given, map-impl-Map-a-K-V-check-given,
+    ordered_map-impl-OrderedMap-a-K-V-check-given
+
+-- The sizes of the search: fewer than 2 ^ 32 places, and some buckets
+abbrev Sizes : (t b : ℕ) → Type 0
+Sizes t b = (t ≤ 4294967294) × (1 ≤ b) × (b ≤ t)
+
+abbrev pub generator-search {𝓁} : generator-search-given {𝓁, _}
+generator-search = record {
+  loop-lens = λ now. Sizes now.table_len now.buckets_len;
+  loop-h = λ now. Sizes now.table_len now.buckets_len × (now.b32 ≡ now.buckets_len);
+  loop-b = λ now. Sizes now.table_len now.buckets_len × (now.b32 ≡ now.buckets_len);
+  loop-i = λ now. Sizes now.table_len now.buckets_len × (now.b32 ≡ now.buckets_len);
+  loop-len = λ now. Sizes now.table_len now.buckets_len × (now.b32 ≡ now.buckets_len);
+  loop-size = λ now. Sizes now.table_len now.buckets_len × (now.b32 ≡ now.buckets_len);
+  loop-size-measure = λ now. now.size;
+  loop-b-2 = λ now. Sizes now.table_len now.buckets_len × (now.b32 ≡ now.buckets_len) × (now.size < 2 ^ 64);
+  loop-bucket = λ now. Sizes now.table_len now.buckets_len × (now.n32 ≡ now.table_len);
+  loop-placed = λ now. Sizes now.table_len now.buckets_len × (now.n32 ≡ now.table_len);
+  loop-placed-measure = λ now. now.n32 - now.d1;
+  loop-placed-then-d1-n32 = λ now. Sizes now.table_len now.buckets_len × (now.n32 ≡ now.table_len) × (now.d1 < now.n32);
+  loop-placed-then-d1-n32-measure = λ now. now.n32 - now.d2;
+  loop-fits = λ now. Sizes now.table_len now.buckets_len × (now.n32 ≡ now.table_len) × (now.d1 < now.n32)
+    × (now.d2 < now.n32);
+  loop-fits-measure = λ now. now.count - now.q;
+  loop-idx = λ now. Sizes now.table_len now.buckets_len × (now.n32 ≡ now.table_len) × (now.d1 < now.n32)
+    × (now.d2 < now.n32);
+}
+
+abbrev pub generator-generate_hash {𝓁} : (g : _) → generator-generate_hash-given {𝓁, _} g
+generator-generate_hash g = record {
+  loop-entries = λ now. ⊤;
+  loop-entries-measure = λ now. 0;
+}
+
+abbrev pub generator-try_generate_hash {𝓁} : (g : _) → generator-try_generate_hash-given {𝓁, _} g
+generator-try_generate_hash g = record {
+  loop-n = λ now. now.n ≤ now.tries;
+  loop-n-measure = λ now. now.tries - now.n;
+}
+
+abbrev pub generator-try_key {𝓁} : (g : _) → generator-try_key-given {𝓁, _} g
+generator-try_key g = record {
+  loop-entry = λ now. ⊤;
+}
+
+abbrev pub generator-is_generated {𝓁} : (g : _) → generator-is_generated-given {𝓁, _} g
+generator-is_generated g = record {
+  loop-i = λ now. (now.i ≤ now.n) × (now.n ≡ length now.entries.now) × (length now.map.now ≡ now.n)
+    × Fits now.disps.now now.n
+    × ((i : ℕ) → (k : _) → i < now.i → get_elem? now.entries.now i ≡ Some k
+        → get_elem? now.map.now (place_of now.key now.disps.now now.n (g.H-PhfHash.encoding k)) ≡ Some i);
+  loop-i-measure = λ now. now.n - now.i;
+}
+
+abbrev pub map-impl-Map-a-K-V-check {𝓁} : (g : _) → map-impl-Map-a-K-V-check-given {𝓁, _} g
+map-impl-Map-a-K-V-check g = record {
+  loop-j = λ now. (now.j ≤ length now.self.now.entries.now)
+    × Fits now.self.now.disps.now (length now.self.now.entries.now)
+    × ((j : ℕ) → (e : _) → j < now.j → get_elem? now.self.now.entries.now j ≡ Some e
+        → place_of now.self.now.key now.self.now.disps.now (length now.self.now.entries.now) (g.K-PhfHash.encoding e.0) ≡ j);
+  loop-j-measure = λ now. length now.self.entries.now - now.j;
+}
+
+abbrev pub ordered_map-impl-OrderedMap-a-K-V-check {𝓁} : (g : _) → ordered_map-impl-OrderedMap-a-K-V-check-given {𝓁, _} g
+ordered_map-impl-OrderedMap-a-K-V-check g = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.entries.now)
+    × Fits now.self.now.disps.now (length now.self.now.idxs.now)
+    × ((i : ℕ) → (e : _) → i < now.i → get_elem? now.self.now.entries.now i ≡ Some e
+        → get_elem? now.self.now.idxs.now (place_of now.self.now.key now.self.now.disps.now (length now.self.now.idxs.now)
+            (g.K-PhfHash.encoding e.0)) ≡ Some i);
+  loop-i-measure = λ now. length now.self.entries.now - now.i;
+}

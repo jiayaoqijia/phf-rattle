@@ -1,0 +1,114 @@
+-- Copyright 2026 The phf-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each key's `phf_hash` writes to the hasher.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Hashing ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, ℕ, ◌++◌, ◌≡◌, length
+from std.Path use ap, sym, ◌∙◌
+from Rattle.core.specs.Traits.Hash use unsigned
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.siphasher.specs use Sip, hashing, write
+from Rattle.siphasher.specs.Lemmas use written, hashing-number, hashing-write, write-append
+from Rattle.phf.crate.needs use
+    shared-impl-PhfHash-for-str-phf_hash-returns-goal, shared-impl-PhfHash-for-u8-phf_hash-returns-goal,
+    shared-impl-PhfHash-for-u8-2-phf_hash-returns-goal, shared-impl-PhfHash-for-u16-phf_hash-returns-goal,
+    shared-impl-PhfHash-for-u32-phf_hash-returns-goal, shared-impl-PhfHash-for-u64-phf_hash-returns-goal,
+    shared-impl-PhfHash-for-usize-phf_hash-returns-goal, shared-impl-PhfHash-for-u128-phf_hash-returns-goal,
+    shared-impl-PhfHash-for-i8-phf_hash-returns-goal, shared-impl-PhfHash-for-i16-phf_hash-returns-goal,
+    shared-impl-PhfHash-for-i32-phf_hash-returns-goal, shared-impl-PhfHash-for-i64-phf_hash-returns-goal,
+    shared-impl-PhfHash-for-i128-phf_hash-returns-goal, shared-impl-PhfHash-for-isize-phf_hash-returns-goal,
+    shared-impl-PhfHash-for-char-phf_hash-returns-goal
+
+-- What the contract of `write_u8` to `write_u64` says is that the number's bytes were written.
+pub number_written : (c size number : ℕ) (old new' : Sip)
+    → hashing c new' ≡ unsigned size number (hashing c old)
+    → new' ≡ write c (little_endian size number) old
+number_written c size number old new' is =
+    written c (little_endian size number) old new'
+      (is ∙ sym (hashing-number c size number old) ∙ hashing-write c (little_endian size number) old)
+
+-- A length in 8 bytes, then the bytes
+pub length_then_bytes : (c count : ℕ) (bytes : List ℕ) (old middle new' : Sip)
+    → hashing c middle ≡ unsigned 8 count (hashing c old)
+    → hashing c new' ≡ Rattle.core.specs.Traits.Hash.bytes bytes (hashing c middle)
+    → new' ≡ write c (little_endian 8 count ++ bytes) old
+length_then_bytes c count bytes old middle new' first second =
+    written c bytes middle new' second
+      ∙ ap (write c bytes) (number_written c 8 count old middle first)
+      ∙ sym (write-append c (little_endian 8 count) bytes old)
+
+pub shared-impl-PhfHash-for-str-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-str-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-str-phf_hash-returns known =
+    let step = length_then_bytes 1 known.len.result known.as_bytes.result.now known.args.state.old
+          known.borrow-write_u64.new known.args.state.new known.write_u64.ensures.value known.write.ensures.value in
+    let bytes_are : known.as_bytes.result.now ≡ known.args.self.now.now = known.as_bytes.ensures.same in
+    let count_is : known.len.result ≡ length known.args.self.now.now = known.len.ensures.value in
+    step ∙ ap (λ n. write 1 (little_endian 8 n ++ known.as_bytes.result.now) known.args.state.old) count_is
+      ∙ ap (λ b. write 1 (little_endian 8 (length known.args.self.now.now) ++ b) known.args.state.old) bytes_are
+
+pub shared-impl-PhfHash-for-u8-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-u8-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-u8-phf_hash-returns known =
+    let step = length_then_bytes 1 known.len.result known.args.self.now.now known.args.state.old
+          known.borrow-write_u64.new known.args.state.new known.write_u64.ensures.value known.write.ensures.value in
+    step ∙ ap (λ n. write 1 (little_endian 8 n ++ known.args.self.now.now) known.args.state.old) known.len.ensures.value
+
+pub shared-impl-PhfHash-for-u8-2-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-u8-2-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-u8-2-phf_hash-returns known =
+    number_written 1 1 known.args.self!.now known.args.state!.old known.args.state!.new known.write_u8.ensures.value
+
+pub shared-impl-PhfHash-for-u16-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-u16-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-u16-phf_hash-returns known =
+    number_written 1 2 known.args.self!.now known.args.state!.old known.args.state!.new known.write_u16.ensures.value
+
+pub shared-impl-PhfHash-for-u32-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-u32-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-u32-phf_hash-returns known =
+    number_written 1 4 known.args.self!.now known.args.state!.old known.args.state!.new known.write_u32.ensures.value
+
+pub shared-impl-PhfHash-for-u64-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-u64-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-u64-phf_hash-returns known =
+    number_written 1 8 known.args.self!.now known.args.state!.old known.args.state!.new known.write_u64.ensures.value
+
+pub shared-impl-PhfHash-for-usize-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-usize-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-usize-phf_hash-returns known =
+    number_written 1 8 known.args.self!.now known.args.state!.old known.args.state!.new known.write_u64.ensures.value
+
+pub shared-impl-PhfHash-for-u128-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-u128-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-u128-phf_hash-returns known =
+    number_written 1 16 known.args.self!.now known.args.state!.old known.args.state!.new known.write_u128.ensures.value
+
+pub shared-impl-PhfHash-for-char-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-char-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-char-phf_hash-returns known =
+    number_written 1 4 known.args.self.now known.args.state.old known.args.state.new known.write_u32.ensures.value
+
+pub shared-impl-PhfHash-for-i8-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-i8-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-i8-phf_hash-returns known =
+    number_written 1 1 known.cast_unsigned.result known.args.state!.old known.args.state!.new known.write_u8.ensures.value
+      ∙ ap (λ n. write 1 (little_endian 1 n) known.args.state!.old) known.cast_unsigned.ensures.value
+
+pub shared-impl-PhfHash-for-i16-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-i16-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-i16-phf_hash-returns known =
+    number_written 1 2 known.cast_unsigned.result known.args.state!.old known.args.state!.new known.write_u16.ensures.value
+      ∙ ap (λ n. write 1 (little_endian 2 n) known.args.state!.old) known.cast_unsigned.ensures.value
+
+pub shared-impl-PhfHash-for-i32-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-i32-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-i32-phf_hash-returns known =
+    number_written 1 4 known.cast_unsigned.result known.args.state!.old known.args.state!.new known.write_u32.ensures.value
+      ∙ ap (λ n. write 1 (little_endian 4 n) known.args.state!.old) known.cast_unsigned.ensures.value
+
+pub shared-impl-PhfHash-for-i64-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-i64-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-i64-phf_hash-returns known =
+    number_written 1 8 known.cast_unsigned.result known.args.state!.old known.args.state!.new known.write_u64.ensures.value
+      ∙ ap (λ n. write 1 (little_endian 8 n) known.args.state!.old) known.cast_unsigned.ensures.value
+
+pub shared-impl-PhfHash-for-i128-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-i128-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-i128-phf_hash-returns known =
+    number_written 1 16 known.cast_unsigned.result known.args.state!.old known.args.state!.new known.write_u128.ensures.value
+      ∙ ap (λ n. write 1 (little_endian 16 n) known.args.state!.old) known.cast_unsigned.ensures.value
+
+pub shared-impl-PhfHash-for-isize-phf_hash-returns {𝓁} : shared-impl-PhfHash-for-isize-phf_hash-returns-goal {𝓁}
+shared-impl-PhfHash-for-isize-phf_hash-returns known =
+    number_written 1 8 known.cast_unsigned.result known.args.state.old known.args.state.new known.write_u64.ensures.value
+      ∙ ap (λ n. write 1 (little_endian 8 n) known.args.state.old) known.cast_unsigned.ensures.value

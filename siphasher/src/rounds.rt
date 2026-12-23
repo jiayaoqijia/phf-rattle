@@ -1,0 +1,100 @@
+// Copyright 2026 The siphasher-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The four words of the state, and how many rounds stir them.
+
+use std::marker::Model;
+
+/// The four words of the state. A contract sees them as `specs.Words`.
+#[derive(Clone, Copy)]
+pub struct Words {
+    pub v0: u64,
+    pub v1: u64,
+    pub v2: u64,
+    pub v3: u64,
+}
+
+impl Model for Words {
+    ghost Value = { specs.Words };
+    ghost Words = { λ v0 v1 v2 v3. record { v0 = v0; v1 = v1; v2 = v2; v3 = v3 } };
+}
+
+/// One SipRound.
+#[inline(always)]
+fn round(v: Words) -> Words
+    ensures { result ≡ specs.sip_round v }
+{
+    let a0 = v.v0.wrapping_add(v.v1);
+    let a1 = v.v1.rotate_left(13) ^ a0;
+    let a2 = v.v2.wrapping_add(v.v3);
+    let a3 = v.v3.rotate_left(16) ^ a2;
+    let b0 = a0.rotate_left(32).wrapping_add(a3);
+    let b3 = a3.rotate_left(21) ^ b0;
+    let b2 = a2.wrapping_add(a1);
+    let b1 = a1.rotate_left(17) ^ b2;
+    Words { v0: b0, v1: b1, v2: b2.rotate_left(32), v3: b3 }
+}
+
+/// The two numbers in a name like SipHash-1-3: `c` rounds for each word of the message, and `d` at the end.
+pub trait Rounds {
+    ghost c: { ℕ };
+    ghost d: { ℕ };
+
+    fn c_rounds(v: Words) -> Words
+        ensures { result ≡ specs.rounds c v };
+
+    fn d_rounds(v: Words) -> Words
+        ensures { result ≡ specs.rounds d v };
+}
+
+/// One round for each word, and three at the end.
+pub struct Rounds13;
+
+impl Rounds for Rounds13 {
+    ghost c = { 1 };
+    ghost d = { 3 };
+
+    #[inline(always)]
+    fn c_rounds(v: Words) -> Words {
+        round(v)
+    }
+
+    #[inline(always)]
+    fn d_rounds(v: Words) -> Words {
+        round(round(round(v)))
+    }
+}
+
+/// Two rounds for each word, and four at the end.
+pub struct Rounds24;
+
+impl Rounds for Rounds24 {
+    ghost c = { 2 };
+    ghost d = { 4 };
+
+    #[inline(always)]
+    fn c_rounds(v: Words) -> Words {
+        round(round(v))
+    }
+
+    #[inline(always)]
+    fn d_rounds(v: Words) -> Words {
+        round(round(round(round(v))))
+    }
+}
+
+/// One word of the message.
+#[inline(always)]
+pub(crate) fn compress<R: Rounds>(v: Words, m: u64) -> Words
+    ensures { result ≡ specs.compress R-Rounds.c m v }
+{
+    let stirred = R::c_rounds(Words { v0: v.v0, v1: v.v1, v2: v.v2, v3: v.v3 ^ m });
+    Words { v0: stirred.v0 ^ m, v1: stirred.v1, v2: stirred.v2, v3: stirred.v3 }
+}
+
+#[inline(always)]
+pub(crate) fn all_xor(v: Words) -> u64
+    ensures { result ≡ specs.all_xor v }
+{
+    v.v0 ^ v.v1 ^ v.v2 ^ v.v3
+}

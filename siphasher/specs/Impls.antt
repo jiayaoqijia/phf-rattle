@@ -1,0 +1,20 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- That `==` on hashes is an equality, as its traits ask.
+
+from Rattle.core.specs.cmp use IsEquivalence, IsPartialEquivalence
+from Rattle.siphasher.specs.SipHash use Hash, same_hash
+
+pub sip128-impl-PartialEq-for-Hash128-laws : IsPartialEquivalence same_hash
+sip128-impl-PartialEq-for-Hash128-laws = record {
+  symm = λ x y. grind;
+  trans = λ x y z p q. grind;
+}
+
+pub sip128-impl-Eq-for-Hash128-laws : IsEquivalence same_hash
+sip128-impl-Eq-for-Hash128-laws = record {
+  refl = λ x. grind;
+  symm = λ x y. grind;
+  congr = λ x y z p. grind;
+}

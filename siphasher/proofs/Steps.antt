@@ -1,0 +1,56 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The steps of some functions, joined into what the definitions say.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, ℕ, ◌/◌, ◌^◌
+from Rattle.siphasher.specs.SipHash use
+    Hash, Words, add, all_xor, compress, finalize_wide, first_half, hash_of, rotate, rounds, second_half, sip_round
+from native.Bits use bit_and-two-pow-sub-one, bit_or-eq-zero_iff, bit_xor-eq-zero_iff
+from native.Bool use eqb
+from std.Bool use ◌&&◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+pub round_by : (v : Words) (a0 r1 a1 a2 r3 a3 r0 b0 s3 b3 b2 s1 b1 r2 : ℕ)
+    → a0 ≡ add v.v0 v.v1
+    → r1 ≡ rotate 13 v.v1
+    → a1 ≡ bit_xor r1 a0
+    → a2 ≡ add v.v2 v.v3
+    → r3 ≡ rotate 16 v.v3
+    → a3 ≡ bit_xor r3 a2
+    → r0 ≡ rotate 32 a0
+    → b0 ≡ add r0 a3
+    → s3 ≡ rotate 21 a3
+    → b3 ≡ bit_xor s3 b0
+    → b2 ≡ add a2 a1
+    → s1 ≡ rotate 17 a1
+    → b1 ≡ bit_xor s1 b2
+    → r2 ≡ rotate 32 b2
+    → record { v0 = b0; v1 = b1; v2 = r2; v3 = b3 } ≡ sip_round v
+unfolding sip_round
+round_by v a0 r1 a1 a2 r3 a3 r0 b0 s3 b3 b2 s1 b1 r2 e1 e2 e3 e4 e5 e6 e7 e8 e9 e10 e11 e12 e13 e14 =
+    rw (e14, e13, e12, e11, e10, e9, e8, e7, e6, e5, e4, e3, e2, e1) refl
+
+pub compress_by : (c m : ℕ) (v stirred : Words)
+    → stirred ≡ rounds c (record v { v3 = bit_xor v.v3 m })
+    → record stirred { v0 = bit_xor stirred.v0 m } ≡ compress c m v
+unfolding compress
+compress_by c m v stirred e = ap (λ (it : Words). record it { v0 = bit_xor it.v0 m }) e
+
+pub wide_by : (d h1 h2 : ℕ) (v first second : Words)
+    → first ≡ rounds d (record v { v2 = bit_xor v.v2 0xee })
+    → second ≡ rounds d (record first { v1 = bit_xor first.v1 0xdd })
+    → h1 ≡ all_xor first
+    → h2 ≡ all_xor second
+    → record { h1 = h1; h2 = h2 } ≡ finalize_wide d v
+unfolding first_half second_half
+wide_by d h1 h2 v first second e f g h =
+    let more : Words → Words = λ it. rounds d (record it { v1 = bit_xor it.v1 0xdd }) in
+    λ i. record { h1 = (g ∙ ap all_xor e) i; h2 = (h ∙ ap all_xor (f ∙ ap more e)) i }
+
+pub same_by : (a b c d : ℕ) → eqb (bit_or (bit_xor a b) (bit_xor c d)) 0 ≡ (eqb a b && eqb c d)
+same_by a b c d =
+    grind (bit_or-eq-zero_iff (bit_xor a b) (bit_xor c d), bit_xor-eq-zero_iff a b, bit_xor-eq-zero_iff c d)
+
+pub halves_by : (number : ℕ) → record { h1 = bit_and number 0xffffffffffffffff; h2 = number / 2 ^ 64 } ≡ hash_of number
+halves_by number = ap (λ low. record { h1 = low; h2 = number / 2 ^ 64 }) (bit_and-two-pow-sub-one 64 number)

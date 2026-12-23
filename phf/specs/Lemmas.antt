@@ -1,0 +1,5 @@
+-- Copyright 2026 The phf-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Theorems for callers
+pub mod Maps

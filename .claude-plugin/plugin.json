@@ -1,0 +1,12 @@
+{
+  "name": "phf-rattle",
+  "version": "0.1.0",
+  "description": "Use phf-rattle, proved perfect hash maps for Rattle: a lookup gives exactly the entry with that key, or none, and the generator's tables are checked.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/phf-rattle",
+  "repository": "https://github.com/jiayaoqijia/phf-rattle"
+}

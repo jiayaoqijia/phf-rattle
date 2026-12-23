@@ -1,0 +1,176 @@
+-- Copyright 2026 The phf-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- If a map is right, a lookup finds the entry of its key.
+
+from RattleGenerated.Prelude use ThisTarget
+mod Lookup ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ◌⊎◌, ◌≤◌, List, None, Option, Some, ℕ, ◌<◌, ◌≡◌, length, refl, true, false, inl, inr
+from std.Path use ap, sym, ◌∙◌
+from native.List use get_elem?
+from Rattle.phf.specs use Fits, OrderedValid, Valid, hashes_of, place, place_of
+from Rattle.phf.crate.needs use
+    map-impl-Map-a-K-V-get_entry-returns-then-phf_eq-clause-found-goal,
+    map-impl-Map-a-K-V-get-returns-clause-found-goal,
+    map-impl-Map-a-K-V-get_key-returns-clause-found-goal,
+    map-impl-Map-a-K-V-contains_key-returns-clause-entry-goal, map-impl-Map-a-K-V-check-returns-goal,
+    ordered_map-impl-OrderedMap-a-K-V-get_index-returns-then-phf_eq-clause-entry-goal,
+    ordered_map-impl-OrderedMap-a-K-V-get_index-returns-clause-found-goal,
+    ordered_map-impl-OrderedMap-a-K-V-get_entry-returns-clause-found-goal,
+    ordered_map-impl-OrderedMap-a-K-V-get-returns-clause-found-goal,
+    ordered_map-impl-OrderedMap-a-K-V-get_key-returns-clause-found-goal,
+    ordered_map-impl-OrderedMap-a-K-V-contains_key-returns-clause-entry-goal,
+    ordered_map-impl-OrderedMap-a-K-V-check-returns-goal, generator-is_generated-returns-goal
+from native.List use get_elem?-eq-none
+
+-- A place that holds something is below the length.
+pub bound_of : {A : Type 0} (xs : List A) (i : ℕ) (v : A) → get_elem? xs i ≡ Some v → i < length xs
+bound_of xs i v at =
+    let cases : (i < length xs) ⊎ (length xs ≤ i) = omega in
+    elim cases [ inl lt ↦ lt | inr ge ↦ absurd (cc (at, get_elem?-eq-none xs ge)) ]
+
+-- The place of a key that is that of an entry
+pub found_at : {K V : Type 0} (enc : K → List ℕ) (key : ℕ) (disps : List (ℕ × ℕ)) (entries : List (K × V)) (k : K)
+    (i : ℕ) (e : K × V)
+    → Valid enc key disps entries → get_elem? entries i ≡ Some e → e.0 ≡ k
+    → Fits disps (length entries) × (place (hashes_of key (enc k)) disps (length entries) ≡ i)
+found_at enc key disps entries k i e valid at same =
+    let v = valid i e at in (v.0, ap (λ x. place (hashes_of key (enc x)) disps (length entries)) (sym same) ∙ v.1)
+
+-- The same for an ordered map: idxs at the key's place names the entry.
+pub named_at : {K V : Type 0} (enc : K → List ℕ) (key : ℕ) (disps : List (ℕ × ℕ)) (idxs : List ℕ)
+    (entries : List (K × V)) (k : K) (i : ℕ) (e : K × V)
+    → OrderedValid enc key disps idxs entries → get_elem? entries i ≡ Some e → e.0 ≡ k
+    → Fits disps (length idxs) × (get_elem? idxs (place (hashes_of key (enc k)) disps (length idxs)) ≡ Some i)
+named_at enc key disps idxs entries k i e valid at same =
+    let v = valid i e at in
+    (v.0, ap (λ x. get_elem? idxs (place (hashes_of key (enc x)) disps (length idxs))) (sym same) ∙ v.1)
+
+pub map-impl-Map-a-K-V-get_entry-returns-then-phf_eq-clause-found {𝓁}
+    : map-impl-Map-a-K-V-get_entry-returns-then-phf_eq-clause-found-goal {𝓁}
+map-impl-Map-a-K-V-get_entry-returns-then-phf_eq-clause-found generics known valid i e at same =
+    let f = found_at _ _ _ _ known.args.key.now i e valid at same in
+    let idx : known.index.result ≡ i =
+        grind (known.index.is, known.get_index.ensures.value, known.hash-hashes.ensures.value, known.len-3-2.ensures.value,
+          f.1) in
+    let both : Some known.element-self-entries.value ≡ Some e =
+        sym known.element-self-entries.is ∙ ap (get_elem? known.args.self.now.entries.now) idx ∙ at in
+    (_, refl, cc (both))
+
+pub map-impl-Map-a-K-V-get-returns-clause-found {𝓁} : map-impl-Map-a-K-V-get-returns-clause-found-goal {𝓁}
+map-impl-Map-a-K-V-get-returns-clause-found generics known valid i v at =
+    let f = known.get_entry.ensures.found valid i (known.args.key.now, v) at refl in
+    elim known.match-get_entry.branch [
+      inl way ↦ (_, way.value-is, cc (f.1, f.2, way.in-Some.is))
+    | inr way ↦ absurd (cc (f.1, way.in-None.is))
+    ]
+
+pub map-impl-Map-a-K-V-get_key-returns-clause-found {𝓁} : map-impl-Map-a-K-V-get_key-returns-clause-found-goal {𝓁}
+map-impl-Map-a-K-V-get_key-returns-clause-found generics known valid i e at same =
+    let f = known.get_entry.ensures.found valid i e at same in
+    elim known.match-get_entry.branch [
+      inl way ↦ (_, way.value-is)
+    | inr way ↦ absurd (cc (f.1, way.in-None.is))
+    ]
+
+pub map-impl-Map-a-K-V-contains_key-returns-clause-entry {𝓁} : map-impl-Map-a-K-V-contains_key-returns-clause-entry-goal {𝓁}
+map-impl-Map-a-K-V-contains_key-returns-clause-entry generics known holds =
+    elim known.match-get_entry.branch [
+      inl way ↦
+        let w = known.get_entry.ensures.entry way.in-Some.field-0 way.in-Some.is in (w.0, way.in-Some.field-0.now, w.1, w.2)
+    | inr way ↦ absurd (cc (way.value-is, holds))
+    ]
+
+pub map-impl-Map-a-K-V-check-returns {𝓁} : map-impl-Map-a-K-V-check-returns-goal {𝓁}
+map-impl-Map-a-K-V-check-returns generics known _ j e at =
+    let inv = known.loop-j.invariant in
+    let lt = bound_of _ j e at in
+    (inv.1, inv.2 j e (omega (lt, known.loop-j-test.is, known.len-4.ensures.value, inv.0)) at)
+
+pub ordered_map-impl-OrderedMap-a-K-V-check-returns {𝓁} : ordered_map-impl-OrderedMap-a-K-V-check-returns-goal {𝓁}
+ordered_map-impl-OrderedMap-a-K-V-check-returns generics known _ i e at =
+    let inv = known.loop-i.invariant in
+    let lt = bound_of _ i e at in
+    (inv.1, inv.2 i e (omega (lt, known.loop-i-test.is, known.len-4.ensures.value, inv.0)) at)
+
+pub generator-is_generated-returns {𝓁} : generator-is_generated-returns-goal {𝓁}
+generator-is_generated-returns generics known _ =
+    let inv = known.loop-i.invariant in
+    ( inv.2 ∙ inv.1
+    , λ i k at.
+        let lt = bound_of _ i k at in
+        let n_is : known.len-n.result ≡ length known.args.entries.now = inv.1 in
+        let below : i < known.loop-i.i = omega (lt, known.loop-i-test.is, inv.0, n_is) in
+        rw (← n_is) (inv.3, inv.4 i k below at))
+
+pub ordered_map-impl-OrderedMap-a-K-V-get_index-returns-then-phf_eq-clause-entry {𝓁}
+    : ordered_map-impl-OrderedMap-a-K-V-get_index-returns-then-phf_eq-clause-entry-goal {𝓁}
+ordered_map-impl-OrderedMap-a-K-V-get_index-returns-then-phf_eq-clause-entry generics known i is =
+    let s : known.element-self-idxs.value ≡ i = cc (is) in
+    ( known.element-self-entries.value
+    , ap (get_elem? known.args.self.now.entries.now) (sym s) ∙ known.element-self-entries.is
+    , known.phf_eq.ensures.same known.if-phf_eq.is)
+
+pub ordered_map-impl-OrderedMap-a-K-V-get_index-returns-clause-found {𝓁}
+    : ordered_map-impl-OrderedMap-a-K-V-get_index-returns-clause-found-goal {𝓁}
+ordered_map-impl-OrderedMap-a-K-V-get_index-returns-clause-found generics known valid i e at same =
+    let f = named_at _ _ _ _ _ known.args.key.now i e valid at same in
+    let p : known.place.result ≡ place (hashes_of known.args.self.now.key (generics.K-PhfHash.encoding known.args.key.now))
+              known.args.self.now.disps.now (length known.args.self.now.idxs.now) =
+        grind (known.place.is, known.get_index.ensures.value, known.hash-hashes.ensures.value, known.len-3.ensures.value) in
+    let at_place : get_elem? known.args.self.now.idxs.now known.place.result ≡ Some i =
+        ap (get_elem? known.args.self.now.idxs.now) p ∙ f.1 in
+    elim known.if-place-len.branch [
+      inl way ↦
+        let v : way.element-self-idxs.value ≡ i = cc (way.element-self-idxs.is, at_place) in
+        elim way.not-then-i-len.branch [
+          inl way2 ↦ absurd (omega (bound_of _ i e at, way.len-then-place-len.ensures.value, way2.if-i-len.is, v))
+        | inr way2 ↦
+            let same_entry : way2.element-self-entries.value ≡ e =
+                cc (way2.element-self-entries.is, at, v) in
+            absurd (cc (way2.if-phf_eq.is, way2.phf_eq.ensures.differ (ap (λ x. x.0) same_entry ∙ same)))
+        ]
+    | inr way ↦
+        absurd (omega (bound_of known.args.self.now.idxs.now known.place.result i at_place, way.if-place-len.is, known.len-4.ensures.value))
+    ]
+
+pub ordered_map-impl-OrderedMap-a-K-V-get_entry-returns-clause-found {𝓁}
+    : ordered_map-impl-OrderedMap-a-K-V-get_entry-returns-clause-found-goal {𝓁}
+ordered_map-impl-OrderedMap-a-K-V-get_entry-returns-clause-found generics known valid i e at same =
+    let f = known.get_index.ensures.found valid i e at same in
+    elim known.match-get_index.branch [
+      inl way ↦
+        let s : way.in-Some.field-0 ≡ i = cc (way.in-Some.is, f) in
+        elim way.if-i-len.branch [
+          inl way2 ↦ (_, way.value-is ∙ way2.value-is, cc (way2.element-self-entries.is, at, s))
+        | inr way2 ↦ absurd (omega (bound_of _ i e at, way.len.ensures.value, way2.if-i-len.is, s))
+        ]
+    | inr way ↦ absurd (cc (way.in-None.is, f))
+    ]
+
+pub ordered_map-impl-OrderedMap-a-K-V-get-returns-clause-found {𝓁} : ordered_map-impl-OrderedMap-a-K-V-get-returns-clause-found-goal {𝓁}
+ordered_map-impl-OrderedMap-a-K-V-get-returns-clause-found generics known valid i v at =
+    let f = known.get_entry.ensures.found valid i (known.args.key.now, v) at refl in
+    elim known.match-get_entry.branch [
+      inl way ↦ (_, way.value-is, cc (f.1, f.2, way.in-Some.is))
+    | inr way ↦ absurd (cc (f.1, way.in-None.is))
+    ]
+
+pub ordered_map-impl-OrderedMap-a-K-V-get_key-returns-clause-found {𝓁}
+    : ordered_map-impl-OrderedMap-a-K-V-get_key-returns-clause-found-goal {𝓁}
+ordered_map-impl-OrderedMap-a-K-V-get_key-returns-clause-found generics known valid i e at same =
+    let f = known.get_entry.ensures.found valid i e at same in
+    elim known.match-get_entry.branch [
+      inl way ↦ (_, way.value-is)
+    | inr way ↦ absurd (cc (f.1, way.in-None.is))
+    ]
+
+pub ordered_map-impl-OrderedMap-a-K-V-contains_key-returns-clause-entry {𝓁}
+    : ordered_map-impl-OrderedMap-a-K-V-contains_key-returns-clause-entry-goal {𝓁}
+ordered_map-impl-OrderedMap-a-K-V-contains_key-returns-clause-entry generics known holds =
+    elim known.match-get_index.branch [
+      inl way ↦
+        let w = known.get_index.ensures.entry way.in-Some.field-0 way.in-Some.is in (way.in-Some.field-0, w.0, w.1, w.2)
+    | inr way ↦ absurd (cc (way.value-is, holds))
+    ]

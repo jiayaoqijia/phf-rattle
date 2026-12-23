@@ -1,0 +1,12 @@
+# Writes cases for the vector test, with the answers that the Rust crates give.
+[package]
+name = "oracle"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+phf = "=0.14.0"
+phf_generator = "=0.14.0"
+phf_shared = "=0.14.0"

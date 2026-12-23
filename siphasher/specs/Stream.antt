@@ -1,0 +1,107 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What a hasher holds between two pieces of a message, and what a write makes of that, a byte at a time.
+--
+-- The paper has no such thing. `Lemmas.antt` proves that a new hasher that gets a message in this way, in any number
+-- of pieces, gives the paper's hash.
+
+from Prim.Native.Nat use bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.core.specs.Traits.Hash use Digest, State
+from Rattle.siphasher.specs.SipHash use Hash, Words, add, compress, finalize, finalize_wide, start, start_wide
+from native.Bool use eqb
+from std.Bool use cond
+from std.List use List, [], ◌∷◌
+from std.Option use some
+
+-- The key, the four words, the number of the bytes since the last whole word, and how many bytes came so far, modulo
+-- 2 ^ 64.
+pub record Sip : Type 0 where
+  pub k0 : ℕ
+  pub k1 : ℕ
+  pub v : Words
+  pub tail : ℕ
+  pub len : ℕ
+
+abbrev pub fresh : (k0 k1 : ℕ) → Words → Sip
+fresh k0 k1 v = record { k0 = k0; k1 = k1; v = v; tail = 0; len = 0 }
+
+-- A new hasher for 64 bits, and one for 128 bits
+abbrev pub new : (k0 k1 : ℕ) → Sip
+new k0 k1 = fresh k0 k1 (start k0 k1)
+
+abbrev pub new_wide : (k0 k1 : ℕ) → Sip
+new_wide k0 k1 = fresh k0 k1 (start_wide k0 k1)
+
+-- One byte goes to its place above the others. If it's the eighth, the word is complete, and goes into the state.
+unfoldable pub push : (c byte : ℕ) → Sip → Sip
+push c byte s =
+    let tail : ℕ = add s.tail (byte * 2 ^ (8 * (s.len % 8))) in
+    let full = eqb (s.len % 8) 7 in
+    record s {
+      v = cond full (compress c tail s.v) s.v;
+      tail = cond full 0 tail;
+      len = (s.len + 1) % 2 ^ 64;
+    }
+
+-- The hasher after these bytes
+unfoldable pub write : (c : ℕ) → List ℕ → Sip → Sip
+write _ [] s = s
+write c (byte ∷ rest) s = write c rest (push c byte s)
+
+-- The last word has the length in its highest byte.
+abbrev pub closed : (c : ℕ) → Sip → Words
+closed c s = compress c (add s.tail (s.len % 256 * 2 ^ 56)) s.v
+
+abbrev pub digest : (c d : ℕ) → Sip → ℕ
+digest c d s = finalize d (closed c s)
+
+abbrev pub digest_wide : (c d : ℕ) → Sip → Hash
+digest_wide c d s = finalize_wide d (closed c s)
+
+-- ---- For the standard library
+--
+-- Its contracts see a hasher as one number and what a write makes of that. So `pack` makes one number of all that a
+-- hasher holds. How it does so matters to nobody: `unpack` gets it back, as `unpack-pack` in `Lemmas.antt` says.
+
+unfoldable pub pair : (a b : ℕ) → ℕ
+pair a b = 2 ^ a * (2 * b + 1)
+
+-- How often 2 divides a number, up to a limit
+unfoldable pub halvings : (limit n : ℕ) → ℕ
+halvings zero _ = 0
+halvings (suc limit) n = cond (eqb (n % 2) 1) 0 (suc (halvings limit (n / 2)))
+
+unfoldable pub first : ℕ → ℕ
+first n = halvings n n
+
+unfoldable pub second : ℕ → ℕ
+second n = n / 2 ^ first n / 2
+
+unfoldable pub pack : Sip → ℕ
+pack s =
+    pair s.len (pair s.tail (pair s.k0 (pair s.k1 (pair s.v.v0 (pair s.v.v1 (pair s.v.v2 s.v.v3))))))
+
+unfoldable pub unpack : ℕ → Sip
+unpack n = record {
+  len = first n;
+  tail = first (second n);
+  k0 = first (second (second n));
+  k1 = first (second (second (second n)));
+  v = record {
+    v0 = first (second (second (second (second n))));
+    v1 = first (second (second (second (second (second n)))));
+    v2 = first (second (second (second (second (second (second n))))));
+    v3 = second (second (second (second (second (second (second n))))));
+  };
+}
+
+abbrev pub hashing : (c : ℕ) → Sip → State
+hashing c s = record { word = pack s; step = λ bytes word. pack (write c bytes (unpack word)) }
+
+abbrev pub its_digest : (c d : ℕ) → Digest
+its_digest c d it = some (digest c d (unpack it.word))
+
+-- A hasher for 128 bits gives the second half there, as the Rust crate does.
+abbrev pub its_digest_wide : (c d : ℕ) → Digest
+its_digest_wide c d it = some (digest_wide c d (unpack it.word)).h2

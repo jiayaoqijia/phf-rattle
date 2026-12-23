@@ -1,0 +1,321 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- That a hasher gives the paper's hash, however the message is cut, and other laws for proofs about programs that use
+-- it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from Rattle.core.specs.Traits.Hash use Admits, ByDefault, Hashes, IsFunction, State, bytes, bytes_of, unsigned
+from Rattle.siphasher.specs.SipHash use
+    Words, absorb, add, compress, finalize, finalize_wide, padded, siphash, siphash128, start, start_wide, word, words
+from Rattle.siphasher.specs.Stream use
+    Sip, closed, digest, digest_wide, fresh, first, halvings, hashing, its_digest, its_digest_wide, new, new_wide, pack,
+    pair, push, second, unpack, write
+from native.Bits use lt-two-pow_self, two-pow-pos
+from native.Bool use eqb
+from native.Decide use dec_lt
+from native.List use length, length-append, replicate
+from native.Nat use div-div-eq-div-mul, mul-div_right, mul-le-mul_left, pow-add, pow-succ'
+from std.Bool use false
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Pieces
+
+pub write-append : (c : ℕ) (xs ys : List ℕ) (s : Sip) → write c (xs ++ ys) s ≡ write c ys (write c xs s)
+unfolding write
+write-append c [] ys s = refl
+write-append c (x ∷ xs) ys s = write-append c xs ys (push c x s)
+
+pub write-len : (c : ℕ) (xs : List ℕ) (s : Sip)
+    → s.len < 2 ^ 64
+    → (write c xs s).len ≡ (s.len + length xs) % 2 ^ 64
+unfolding push write
+write-len c [] s small = omega
+write-len c (x ∷ xs) s small = write-len c xs (push c x s) omega ∙ omega
+
+-- ---- The place of a byte in a word
+
+pub next_place : (n : ℕ) → 2 ^ (8 * suc n) ≡ 2 ^ (8 * n) * 256
+next_place n =
+    let more : 8 * suc n ≡ 8 * n + 8 = omega in ap (λ k. 2 ^ k) more ∙ pow-add 2 (8 * n) 8
+
+number-append : (xs ys : List ℕ)
+    → of_little_endian (xs ++ ys) ≡ of_little_endian xs + 2 ^ (8 * length xs) * of_little_endian ys
+number-append [] ys = omega
+number-append (x ∷ xs) ys =
+    let more : 2 ^ (8 * suc (length xs)) * of_little_endian ys
+        ≡ 256 * (2 ^ (8 * length xs) * of_little_endian ys) =
+      ap (λ p. p * of_little_endian ys) (next_place (length xs)) ∙ omega in
+    omega (number-append xs ys, more)
+
+-- One byte on top of the others
+pub word-pushed : (xs : List ℕ) (x : ℕ) → word (xs ++ [ x ]) ≡ add (word xs) (x * 2 ^ (8 * length xs))
+word-pushed xs x =
+    let top : 2 ^ (8 * length xs) * (x + 256 * 0) ≡ x * 2 ^ (8 * length xs) = omega in
+    omega (number-append xs [ x ], top)
+
+-- ---- A new hasher gives the paper's hash
+
+-- The eighth byte makes a word.
+eighth : (p : List ℕ) (x : ℕ) (rest : List ℕ)
+    → length p ≡ 7
+    → words (p ++ x ∷ rest) ≡ word (p ++ [ x ]) ∷ words rest
+unfolding words
+eighth [] _ _ short = absurd omega
+eighth (_ ∷ []) _ _ short = absurd omega
+eighth (_ ∷ _ ∷ []) _ _ short = absurd omega
+eighth (_ ∷ _ ∷ _ ∷ []) _ _ short = absurd omega
+eighth (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ short = absurd omega
+eighth (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ short = absurd omega
+eighth (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ short = absurd omega
+eighth (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ _ = refl
+eighth (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ _ long = absurd omega
+
+-- What follows the message, if `kept` bytes of it aren't in a whole word and it has `len` bytes
+ending : (kept len : ℕ) → List ℕ
+ending kept len = replicate (7 - kept % 8) 0 ++ [ len % 256 ]
+
+-- So the last word has the length in its highest byte.
+last_word : (p : List ℕ) (len : ℕ)
+    → length p < 8
+    → words (p ++ ending (length p) len) ≡ [ add (word p) (len % 256 * 2 ^ 56) ]
+unfolding ending replicate words
+last_word [] _ _ = ap (λ it. [ it ]) omega
+last_word (_ ∷ []) _ _ = ap (λ it. [ it ]) omega
+last_word (_ ∷ _ ∷ []) _ _ = ap (λ it. [ it ]) omega
+last_word (_ ∷ _ ∷ _ ∷ []) _ _ = ap (λ it. [ it ]) omega
+last_word (_ ∷ _ ∷ _ ∷ _ ∷ []) _ _ = ap (λ it. [ it ]) omega
+last_word (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ = ap (λ it. [ it ]) omega
+last_word (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ = ap (λ it. [ it ]) omega
+last_word (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ []) _ _ = ap (λ it. [ it ]) omega
+last_word (_ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _ ∷ _) _ long = absurd omega
+
+same_ending : (j k m n : ℕ) → j % 8 ≡ k % 8 → m % 256 ≡ n % 256 → ending j m ≡ ending k n
+unfolding ending
+same_ending j k m n e f = rw (e, f) refl
+
+pub push-more : (c x : ℕ) (s : Sip)
+    → s.len % 8 < 7
+    → push c x s ≡ record s { tail = add s.tail (x * 2 ^ (8 * (s.len % 8))); len = (s.len + 1) % 2 ^ 64 }
+unfolding push
+push-more c x s more = let test : eqb (s.len % 8) 7 ≡ false = grind in rw test refl
+
+pub push-full : (c x : ℕ) (s : Sip)
+    → s.len % 8 ≡ 7
+    → push c x s
+    ≡ record s { v = compress c (add s.tail (x * 2 ^ 56)) s.v; tail = 0; len = (s.len + 1) % 2 ^ 64 }
+unfolding push
+push-full c x s full = rw full refl
+
+-- What a hasher with the bytes `kept` in its tail makes of `xs`
+abbrev AbsorbsAll : (c : ℕ) → List ℕ → Type 0
+AbsorbsAll c xs =
+    (kept : List ℕ) (s : Sip)
+    → length kept < 8
+    → s.len % 8 ≡ length kept
+    → s.len < 2 ^ 64
+    → s.tail ≡ word kept
+    → closed c (write c xs s)
+    ≡ absorb c (words (kept ++ (xs ++ ending (length kept + length xs) (s.len + length xs)))) s.v
+
+at_the_end : (c : ℕ) → AbsorbsAll c []
+unfolding absorb write
+at_the_end c kept s few count small tail =
+    ap (λ it. compress c (add it (s.len % 256 * 2 ^ 56)) s.v) tail
+    ∙ sym (ap (λ it. absorb c it s.v)
+        (ap (λ it. words (kept ++ it)) (same_ending (length kept + 0) (length kept) (s.len + 0) s.len omega omega)
+          ∙ last_word kept s.len few))
+
+with_room : (c x : ℕ) (xs : List ℕ)
+    → AbsorbsAll c xs
+    → (kept : List ℕ) (s : Sip)
+    → length kept < 7
+    → s.len % 8 ≡ length kept
+    → s.len < 2 ^ 64
+    → s.tail ≡ word kept
+    → closed c (write c xs (push c x s))
+    ≡ absorb c (words (kept ++ (x ∷ xs ++ ending (length kept + suc (length xs)) (s.len + suc (length xs))))) s.v
+with_room c x xs others kept s room count small tail =
+    let next : Sip = record s { tail = add s.tail (x * 2 ^ (8 * (s.len % 8))); len = (s.len + 1) % 2 ^ 64 } in
+    let size : length (kept ++ [ x ]) ≡ length kept + 1 = length-append kept [ x ] in
+    ap (λ it. closed c (write c xs it)) (push-more c x s (omega (count, room)))
+    ∙ others (kept ++ [ x ]) next (omega (size, room)) (omega (size, count, room)) omega
+        (ap (λ it. add it (x * 2 ^ (8 * (s.len % 8)))) tail
+          ∙ ap (λ k. add (word kept) (x * 2 ^ (8 * k))) count
+          ∙ sym (word-pushed kept x))
+    ∙ ap (λ it. absorb c (words it) s.v)
+        (append_assoc kept [ x ] _
+          ∙ ap (λ it. kept ++ (x ∷ xs ++ it)) (same_ending _ _ _ _ (omega size) omega))
+
+without_room : (c x : ℕ) (xs : List ℕ)
+    → AbsorbsAll c xs
+    → (kept : List ℕ) (s : Sip)
+    → length kept ≡ 7
+    → s.len % 8 ≡ length kept
+    → s.len < 2 ^ 64
+    → s.tail ≡ word kept
+    → closed c (write c xs (push c x s))
+    ≡ absorb c (words (kept ++ (x ∷ xs ++ ending (length kept + suc (length xs)) (s.len + suc (length xs))))) s.v
+unfolding absorb
+without_room c x xs others kept s full count small tail =
+    let next : Sip = record s {
+      v = compress c (add s.tail (x * 2 ^ 56)) s.v;
+      tail = 0;
+      len = (s.len + 1) % 2 ^ 64;
+    } in
+    let its_word : add s.tail (x * 2 ^ 56) ≡ word (kept ++ [ x ]) =
+      ap (λ it. add it (x * 2 ^ 56)) tail
+      ∙ ap (λ k. add (word kept) (x * 2 ^ (8 * k))) (sym full)
+      ∙ sym (word-pushed kept x) in
+    ap (λ it. closed c (write c xs it)) (push-full c x s (count ∙ full))
+    ∙ others [] next omega (omega (count, full)) omega refl
+    ∙ ap (λ it. absorb c (words (xs ++ it)) (compress c (add s.tail (x * 2 ^ 56)) s.v))
+        (same_ending _ _ _ _ (omega full) omega)
+    ∙ ap (λ m. absorb c (words (xs ++ ending (length kept + suc (length xs)) (s.len + suc (length xs))))
+          (compress c m s.v))
+        its_word
+    ∙ sym (ap (λ it. absorb c it s.v) (eighth kept x _ full))
+
+absorbs_all : (c : ℕ) (xs : List ℕ) → AbsorbsAll c xs
+unfolding write
+absorbs_all c [] = at_the_end c
+absorbs_all c (x ∷ xs) = λ kept s few count small tail.
+    elim (dec_lt (length kept) 7) [
+      yes room ↦ with_room c x xs (absorbs_all c xs) kept s room count small tail
+    | no none ↦ without_room c x xs (absorbs_all c xs) kept s omega count small tail
+    ]
+
+-- So what a new hasher got is a message in the paper's sense.
+received : (c k0 k1 : ℕ) (v : Words) (message : List ℕ)
+    → closed c (write c message (fresh k0 k1 v)) ≡ absorb c (words (padded message)) v
+unfolding ending
+received c k0 k1 v message =
+    absorbs_all c message [] (fresh k0 k1 v) omega refl omega refl
+    ∙ ap (λ it. absorb c (words it) v)
+        (ap (λ it. message ++ it) (same_ending _ (length message) _ (length message) omega omega)
+          ∙ sym (append_assoc message _ _))
+
+pub digest-new : (c d k0 k1 : ℕ) (message : List ℕ)
+    → digest c d (write c message (new k0 k1)) ≡ siphash c d k0 k1 message
+digest-new c d k0 k1 message = ap (finalize d) (received c k0 k1 (start k0 k1) message)
+
+pub digest_wide-new : (c d k0 k1 : ℕ) (message : List ℕ)
+    → digest_wide c d (write c message (new_wide k0 k1)) ≡ siphash128 c d k0 k1 message
+digest_wide-new c d k0 k1 message = ap (finalize_wide d) (received c k0 k1 (start_wide k0 k1) message)
+
+-- ---- For the standard library's hashers
+
+halvings-pair : (limit a b : ℕ) → a ≤ limit → halvings limit (pair a b) ≡ a
+unfolding halvings pair
+halvings-pair zero a b few = omega
+halvings-pair (suc limit) zero b few = let odd : (1 * (2 * b + 1)) % 2 ≡ 1 = omega in rw odd refl
+halvings-pair (suc limit) (suc a) b few =
+    let twice : pair (suc a) b ≡ 2 * pair a b = ap (λ p. p * (2 * b + 1)) (pow-succ' 2 a) ∙ omega in
+    let even : eqb (pair (suc a) b % 2) 1 ≡ false = grind only (twice) in
+    let half : pair (suc a) b / 2 ≡ pair a b = omega twice in
+    rw (even, half) (ap suc (halvings-pair limit a b omega))
+
+pair-large : (a b : ℕ) → a ≤ pair a b
+unfolding pair
+pair-large a b =
+    let once : 2 ^ a * 1 ≤ 2 ^ a * (2 * b + 1) = mul-le-mul_left (2 ^ a) omega in
+    omega (lt-two-pow_self a, once)
+
+pub first-pair : (a b : ℕ) → first (pair a b) ≡ a
+unfolding first
+first-pair a b = halvings-pair (pair a b) a b (pair-large a b)
+
+pub second-pair : (a b : ℕ) → second (pair a b) ≡ b
+unfolding pair second
+second-pair a b =
+    ap (λ k. pair a b / 2 ^ k / 2) (first-pair a b)
+    ∙ ap (λ n. n / 2) (mul-div_right (2 * b + 1) (two-pow-pos a))
+    ∙ omega
+
+pub unpack-pack : (s : Sip) → unpack (pack s) ≡ s
+unfolding pack unpack
+unpack-pack s = simp (second-pair, first-pair) refl
+
+-- What the contract of `std::hash::Hasher::write` says is that of `write` here.
+pub hashing-write : (c : ℕ) (message : List ℕ) (s : Sip)
+    → hashing c (write c message s) ≡ bytes message (hashing c s)
+hashing-write c message s =
+    ap (λ it. record { word = pack (write c message it); step = λ bytes word. pack (write c bytes (unpack word)) })
+      (sym (unpack-pack s))
+
+-- A number is written as its bytes, the lowest first.
+bytes_of-is : (number first count : ℕ)
+    → bytes_of number first count ≡ little_endian count (number / 2 ^ (8 * first))
+bytes_of-is number first zero = refl
+bytes_of-is number first (suc count) =
+    ap (λ rest. number / 2 ^ (8 * first) % 256 ∷ rest)
+      (bytes_of-is number (suc first) count
+        ∙ ap (little_endian count)
+            (ap (λ p. number / p) (next_place first)
+              ∙ sym (div-div-eq-div-mul number (2 ^ (8 * first)) 256)))
+
+pub hashing-number : (c size number : ℕ) (s : Sip)
+    → hashing c (write c (little_endian size number) s) ≡ unsigned size number (hashing c s)
+hashing-number c size number s =
+    hashing-write c (little_endian size number) s
+    ∙ ap (λ it. bytes it (hashing c s))
+        (sym (bytes_of-is number 0 size ∙ ap (little_endian size) whole))
+  where
+    whole : number / 2 ^ (8 * 0) ≡ number
+    whole = omega
+
+-- ---- For callers: what the contracts of `write` and `finish` say about the message so far
+
+pub written : (c : ℕ) (more : List ℕ) (old new' : Sip)
+    → hashing c new' ≡ bytes more (hashing c old)
+    → new' ≡ write c more old
+written c more old new' is =
+    sym (unpack-pack new')
+    ∙ ap (λ (it : State). unpack it.word) (is ∙ sym (hashing-write c more old))
+    ∙ unpack-pack (write c more old)
+
+-- `so_far` came to a hasher that was `fresh`, and `more` follows.
+pub then_more : (c : ℕ) (so_far more : List ℕ) (fresh' old new' : Sip)
+    → old ≡ write c so_far fresh'
+    → hashing c new' ≡ bytes more (hashing c old)
+    → new' ≡ write c (so_far ++ more) fresh'
+then_more c so_far more fresh' old new' is step =
+    written c more old new' step ∙ ap (write c more) is ∙ sym (write-append c so_far more fresh')
+
+-- What `finish` gives then is the paper's hash.
+pub finished : (c d k0 k1 : ℕ) (message : List ℕ) (s : Sip) (result : ℕ)
+    → s ≡ write c message (new k0 k1)
+    → result ≡ digest c d (unpack (pack s))
+    → result ≡ siphash c d k0 k1 message
+finished c d k0 k1 message s result is gives =
+    gives ∙ ap (digest c d) (unpack-pack s ∙ is) ∙ digest-new c d k0 k1 message
+
+-- ---- For maps
+
+mod _ {K : Type 0} {hash : K → State → State} where
+  -- What a hasher that always starts from `first` gives for a key of a map is known.
+  pub its_hash : {c : ℕ} {first : Sip} {gives : State → ℕ} {key : K} {number : ℕ}
+      → Hashes (ByDefault (λ it. it ≡ first) (hashing c) (λ it. some (gives it))) hash key number
+      → number ≡ gives (hash key (hashing c first))
+  its_hash {c} {first} {gives} {key} {number} it =
+      let (digest, _, is_start, start) = it.is_start in
+      let state : it.start ≡ hashing c first = sym start ∙ ap (hashing c) is_start in
+      let same : it.digest (hash key it.start) ≡ some (gives (hash key (hashing c first))) =
+        λ i. sym digest i (hash key (state i)) in
+      subst (λ (answer : Option ℕ). Admits answer number) same it.is_number
+
+  -- So the hashers with a key of 0 give a key the same number each time. The contracts of maps ask for this.
+  pub sip_hasher : {c d : ℕ} → IsFunction (Hashes (ByDefault (λ it. it ≡ new 0 0) (hashing c) (its_digest c d)) hash)
+  sip_hasher {c} {d} _ _ _ first second =
+      let gives : State → ℕ = λ it. digest c d (unpack it.word) in
+      its_hash {gives = gives} first ∙ sym (its_hash {gives = gives} second)
+
+  -- The same for those of `sip128`
+  pub wide_hasher : {c d : ℕ}
+      → IsFunction (Hashes (ByDefault (λ it. it ≡ new_wide 0 0) (hashing c) (its_digest_wide c d)) hash)
+  wide_hasher {c} {d} _ _ _ first second =
+      let gives : State → ℕ = λ it. (digest_wide c d (unpack it.word)).h2 in
+      its_hash {gives = gives} first ∙ sym (its_hash {gives = gives} second)

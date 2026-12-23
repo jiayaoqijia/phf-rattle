@@ -1,0 +1,299 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Examples
+pub mod Pieces
+pub mod Steps
+
+from Prim.Native.Nat use bit_xor, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Sequences.Slice use Gets
+from Rattle.core.specs.Traits.Hash use bytes, unsigned
+from Rattle.siphasher.crate.needs use
+    rounds-compress-returns-goal, rounds-impl-Rounds-for-Rounds13-c_rounds-returns-goal,
+    rounds-impl-Rounds-for-Rounds13-d_rounds-returns-goal, rounds-impl-Rounds-for-Rounds24-c_rounds-returns-goal,
+    rounds-impl-Rounds-for-Rounds24-d_rounds-returns-goal, rounds-round-returns-goal, sip-finalize-returns-goal,
+    sip-impl-Hasher-for-Sip-R-finish-returns-goal, sip-impl-Hasher-for-Sip-R-write-returns-goal,
+    sip-impl-Hasher-for-Sip-R-write_u16-returns-goal, sip-impl-Hasher-for-Sip-R-write_u32-returns-goal,
+    sip-impl-Hasher-for-Sip-R-write_u64-returns-goal, sip-impl-Hasher-for-Sip-R-write_u8-returns-goal,
+    sip-impl-Hasher-for-Sip-R-write_usize-returns-goal, sip128-finalize-returns-goal,
+    sip128-impl-From-u128-for-Hash128-from-returns-goal, sip128-impl-Hasher-for-Sip-R-finish-returns-goal,
+    sip128-impl-Hasher-for-Sip-R-write-returns-goal, sip128-impl-Hasher-for-Sip-R-write_u16-returns-goal,
+    sip128-impl-Hasher-for-Sip-R-write_u32-returns-goal, sip128-impl-Hasher-for-Sip-R-write_u64-returns-goal,
+    sip128-impl-Hasher-for-Sip-R-write_u8-returns-goal, sip128-impl-Hasher-for-Sip-R-write_usize-returns-goal,
+    sip128-impl-PartialEq-for-Hash128-eq-returns-goal, stream-impl-Stream-R-push-returns-goal,
+    stream-impl-Stream-R-write-loop-rest-init-goal, stream-impl-Stream-R-write-loop-rest-preserved-goal
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.siphasher.crate.proofs.Pieces use block_by, more_by, place_is, same_sip, word_by
+from Rattle.siphasher.crate.proofs.Steps use compress_by, halves_by, round_by, same_by, wide_by
+from Rattle.siphasher.specs.Lemmas use hashing-number, hashing-write, unpack-pack
+from Rattle.siphasher.specs.SipHash use
+    Hash, Words, all_xor, compress, finalize, finalize_wide, rounds, same_hash, sip_round
+from Rattle.siphasher.specs.Stream use Sip, digest, digest_wide, hashing, write
+from std.List use List
+from std.Logic use inl, inr
+from std.Option use Option, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Rounds
+
+pub rounds-round-returns {𝓁} : rounds-round-returns-goal {𝓁}
+rounds-round-returns known =
+    let v : Words = record {
+      v0 = known.fields_of-v.v0;
+      v1 = known.fields_of-v.v1;
+      v2 = known.fields_of-v.v2;
+      v3 = known.fields_of-v.v3;
+    } in
+    round_by v known.wrapping_add-a0.result known.rotate_left.result known.a1.result known.wrapping_add-a2.result
+      known.rotate_left-2.result known.a3.result known.rotate_left-3.result known.wrapping_add-b0.result
+      known.rotate_left-4.result known.b3.result known.wrapping_add-b2.result known.rotate_left-5.result
+      known.b1.result known.rotate_left-6.result
+      (known.wrapping_add-a0.ensures.value) (known.rotate_left.ensures.value) known.a1.is
+      (known.wrapping_add-a2.ensures.value) (known.rotate_left-2.ensures.value) known.a3.is
+      (known.rotate_left-3.ensures.value) (known.wrapping_add-b0.ensures.value) (known.rotate_left-4.ensures.value)
+      known.b3.is (known.wrapping_add-b2.ensures.value) (known.rotate_left-5.ensures.value) known.b1.is
+      (known.rotate_left-6.ensures.value)
+    ∙ ap sip_round (sym known.fields_of-v.is)
+
+pub rounds-impl-Rounds-for-Rounds13-c_rounds-returns {𝓁} : rounds-impl-Rounds-for-Rounds13-c_rounds-returns-goal {𝓁}
+unfolding rounds
+rounds-impl-Rounds-for-Rounds13-c_rounds-returns known = known.round.ensures.value
+
+pub rounds-impl-Rounds-for-Rounds13-d_rounds-returns {𝓁} : rounds-impl-Rounds-for-Rounds13-d_rounds-returns-goal {𝓁}
+unfolding rounds
+rounds-impl-Rounds-for-Rounds13-d_rounds-returns known =
+    known.round-3.ensures.value
+    ∙ ap sip_round (known.round-2.ensures.value ∙ ap sip_round known.round.ensures.value)
+
+pub rounds-impl-Rounds-for-Rounds24-c_rounds-returns {𝓁} : rounds-impl-Rounds-for-Rounds24-c_rounds-returns-goal {𝓁}
+unfolding rounds
+rounds-impl-Rounds-for-Rounds24-c_rounds-returns known =
+    known.round-2.ensures.value ∙ ap sip_round known.round.ensures.value
+
+pub rounds-impl-Rounds-for-Rounds24-d_rounds-returns {𝓁} : rounds-impl-Rounds-for-Rounds24-d_rounds-returns-goal {𝓁}
+unfolding rounds
+rounds-impl-Rounds-for-Rounds24-d_rounds-returns known =
+    known.round-4.ensures.value
+    ∙ ap sip_round
+        (known.round-3.ensures.value
+          ∙ ap sip_round (known.round-2.ensures.value ∙ ap sip_round known.round.ensures.value))
+
+pub rounds-compress-returns {𝓁} : rounds-compress-returns-goal {𝓁}
+rounds-compress-returns g known =
+    let v : Words = record {
+      v0 = known.fields_of-v.v0;
+      v1 = known.fields_of-v.v1;
+      v2 = known.fields_of-v.v2;
+      v3 = known.fields_of-v.v3;
+    } in
+    let c = g.R-Rounds.c in
+    let stirred : Words = record {
+      v0 = known.fields_of-stirred.v0;
+      v1 = known.fields_of-stirred.v1;
+      v2 = known.fields_of-stirred.v2;
+      v3 = known.fields_of-stirred.v3;
+    } in
+    compress_by c known.args.m v stirred (sym known.fields_of-stirred.is ∙ known.c_rounds-stirred.ensures.value)
+    ∙ ap (compress c known.args.m) (sym known.fields_of-v.is)
+
+-- ---- Bytes
+
+gets_some : {A : Type 0} {Fits : Type 0} {Picks : A → Type 0} {result : Option A} {part : A}
+    → Gets Fits Picks result
+    → result ≡ some part
+    → Fits × Picks part
+gets_some {A} {Fits} {Picks} gets is = subst (Gets Fits Picks) is gets
+
+pub stream-impl-Stream-R-push-returns {𝓁} : stream-impl-Stream-R-push-returns-goal {𝓁}
+stream-impl-Stream-R-push-returns g known =
+    let c = g.R-Rounds.c in
+    let x = known.args.x in
+    let size = known.args.size in
+    let s : Sip = record {
+      k0 = known.fields_of-self.k0;
+      k1 = known.fields_of-self.k1;
+      v = known.fields_of-self.v;
+      tail = known.fields_of-self.tail;
+      len = known.fields_of-self.len;
+    } in
+    let place : known.place.result ≡ s.len % 8 = known.place.is ∙ place_is s.len in
+    known.end-self
+    ∙ elim known.if-place-lt8.branch [
+        inl way ↦
+          same_sip refl refl way.self-v-is way.self-tail-is refl
+          ∙ more_by c size x known.place.result known.wrapping_add-filled.result known.wrapping_add-len.result s place
+              known.wrapping_add-filled.ensures.value known.wrapping_add-len.ensures.value way.if-place-lt8.is
+              known.requires.small
+              (record { tail = known.ranges-fields_of-self.self-tail; len = known.ranges-fields_of-self.self-len })
+      | inr way ↦
+          word_by c size x known.place.result known.wrapping_add-filled.result known.if-place-lt8.self-tail
+            known.wrapping_add-len.result known.if-place-lt8.self-v s place known.wrapping_add-filled.ensures.value
+            (way.self-v-is ∙ way.compress-v.ensures.value) way.self-tail-is known.wrapping_add-len.ensures.value
+            way.if-place-lt8.is known.requires.few known.requires.small
+      ]
+    ∙ ap (write c (little_endian size x)) (sym known.fields_of-self.is)
+
+pub stream-impl-Stream-R-write-loop-rest-init {𝓁} : stream-impl-Stream-R-write-loop-rest-init-goal {𝓁}
+stream-impl-Stream-R-write-loop-rest-init g known =
+    (known.shift.is ∙ ap (λ k. 8 * k) (place_is known.fields_of-self.len),
+      ap (write g.R-Rounds.c known.args.bytes.now)
+        (same_sip refl refl
+          (sym (ap (λ (it : Sip). it.v) known.fields_of-self.is))
+          (sym (ap (λ (it : Sip). it.tail) known.fields_of-self.is))
+          (sym (ap (λ (it : Sip). it.len) known.fields_of-self.is))))
+
+pub stream-impl-Stream-R-write-loop-rest-preserved {𝓁} : stream-impl-Stream-R-write-loop-rest-preserved-goal {𝓁}
+stream-impl-Stream-R-write-loop-rest-preserved g known =
+    let c = g.R-Rounds.c in
+    let (shift, so_far) = known.loop-rest.invariant in
+    let parts = known.split_first_chunk.ensures.value in
+    let s : Sip = record {
+      k0 = known.args.self.old.k0;
+      k1 = known.args.self.old.k1;
+      v = known.loop-rest.v;
+      tail = known.loop-rest.tail;
+      len = known.loop-rest.len;
+    } in
+    let next : Sip = record s {
+      v = known.compress-v.result;
+      tail = known.tail.result;
+      len = known.wrapping_add-len.result;
+    } in
+    let len : known.wrapping_add-len.result ≡ (known.loop-rest.len + 8) % 2 ^ 64 =
+      known.wrapping_add-len.ensures.value in
+    let parts = gets_some known.split_first_chunk.ensures.value known.in-Some.is in
+    (omega (shift, len),
+      ap (λ bytes. write c bytes next) parts.1.1
+      ∙ block_by c known.from_le_bytes-x.result known.shift.result known.wrapping_add.result known.tail.result
+          known.wrapping_add-len.result known.compress-v.result s known.loop-rest.rest.now shift
+          known.wrapping_add.ensures.value known.compress-v.ensures.value known.tail.is len known.from_le_bytes-x.range
+          (known.from_le_bytes-x.ensures.value.1 ∙ parts.1.0)
+      ∙ so_far)
+
+-- ---- Hashers
+
+wrote : (c : ℕ) (message : List ℕ) (old stream new : Sip)
+    → old ≡ stream
+    → new ≡ write c message stream
+    → hashing c new ≡ bytes message (hashing c old)
+wrote c message old stream new is written =
+    ap (hashing c) (written ∙ ap (write c message) (sym is)) ∙ hashing-write c message old
+
+pushed : (c size number : ℕ) (old stream new : Sip)
+    → old ≡ stream
+    → new ≡ write c (little_endian size number) stream
+    → hashing c new ≡ unsigned size number (hashing c old)
+pushed c size number old stream new is written =
+    ap (hashing c) (written ∙ ap (write c (little_endian size number)) (sym is)) ∙ hashing-number c size number old
+
+pub sip-finalize-returns {𝓁} : sip-finalize-returns-goal {𝓁}
+unfolding finalize
+sip-finalize-returns g known =
+    known.all_xor.ensures.value
+    ∙ ap all_xor known.d_rounds.ensures.value
+    ∙ ap (finalize g.R-Rounds.d) (sym known.fields_of-v.is)
+
+pub sip-impl-Hasher-for-Sip-R-finish-returns {𝓁} : sip-impl-Hasher-for-Sip-R-finish-returns-goal {𝓁}
+sip-impl-Hasher-for-Sip-R-finish-returns g known =
+    known.finalize.ensures.value
+    ∙ ap (finalize g.R-Rounds.d) known.closed.ensures.value
+    ∙ ap (digest g.R-Rounds.c g.R-Rounds.d) (sym known.fields_of-self.is ∙ sym (unpack-pack known.args.self.now))
+
+pub sip128-finalize-returns {𝓁} : sip128-finalize-returns-goal {𝓁}
+sip128-finalize-returns g known =
+    let d = g.R-Rounds.d in
+    let v : Words = record {
+      v0 = known.fields_of-v.v0;
+      v1 = known.fields_of-v.v1;
+      v2 = known.fields_of-v.v2;
+      v3 = known.fields_of-v.v3;
+    } in
+    let more : Words → Words = λ it. rounds d (record it { v1 = bit_xor it.v1 0xdd }) in
+    wide_by d known.all_xor.result known.all_xor-2.result v known.d_rounds-first.result known.d_rounds-second.result
+      known.d_rounds-first.ensures.value
+      (known.d_rounds-second.ensures.value ∙ ap more (sym known.fields_of-first.is))
+      known.all_xor.ensures.value known.all_xor-2.ensures.value
+    ∙ ap (finalize_wide d) (sym known.fields_of-v.is)
+
+pub sip128-impl-Hasher-for-Sip-R-finish-returns {𝓁} : sip128-impl-Hasher-for-Sip-R-finish-returns-goal {𝓁}
+sip128-impl-Hasher-for-Sip-R-finish-returns g known =
+    ap (λ (it : Hash). it.h2)
+      (sym known.fields_of-value.is
+        ∙ known.finish128.ensures.value
+        ∙ ap (digest_wide g.R-Rounds.c g.R-Rounds.d) (sym (unpack-pack known.args.self.now)))
+
+pub sip128-impl-PartialEq-for-Hash128-eq-returns {𝓁} : sip128-impl-PartialEq-for-Hash128-eq-returns-goal {𝓁}
+sip128-impl-PartialEq-for-Hash128-eq-returns known =
+    let a = known.fields_of-self in
+    let b = known.fields_of-other in
+    same_by a.h1 b.h1 a.h2 b.h2 ∙ λ i. same_hash (sym a.is i) (sym b.is i)
+
+pub sip128-impl-From-u128-for-Hash128-from-returns {𝓁} : sip128-impl-From-u128-for-Hash128-from-returns-goal {𝓁}
+sip128-impl-From-u128-for-Hash128-from-returns known = halves_by known.args.number
+
+pub sip-impl-Hasher-for-Sip-R-write-returns {𝓁} : sip-impl-Hasher-for-Sip-R-write-returns-goal {𝓁}
+sip-impl-Hasher-for-Sip-R-write-returns g known =
+    wrote g.R-Rounds.c known.args.bytes.now known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.write.ensures.value)
+
+pub sip-impl-Hasher-for-Sip-R-write_u8-returns {𝓁} : sip-impl-Hasher-for-Sip-R-write_u8-returns-goal {𝓁}
+sip-impl-Hasher-for-Sip-R-write_u8-returns g known =
+    pushed g.R-Rounds.c 1 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip-impl-Hasher-for-Sip-R-write_u16-returns {𝓁} : sip-impl-Hasher-for-Sip-R-write_u16-returns-goal {𝓁}
+sip-impl-Hasher-for-Sip-R-write_u16-returns g known =
+    pushed g.R-Rounds.c 2 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip-impl-Hasher-for-Sip-R-write_u32-returns {𝓁} : sip-impl-Hasher-for-Sip-R-write_u32-returns-goal {𝓁}
+sip-impl-Hasher-for-Sip-R-write_u32-returns g known =
+    pushed g.R-Rounds.c 4 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip-impl-Hasher-for-Sip-R-write_u64-returns {𝓁} : sip-impl-Hasher-for-Sip-R-write_u64-returns-goal {𝓁}
+sip-impl-Hasher-for-Sip-R-write_u64-returns g known =
+    pushed g.R-Rounds.c 8 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip-impl-Hasher-for-Sip-R-write_usize-returns {𝓁} : sip-impl-Hasher-for-Sip-R-write_usize-returns-goal {𝓁}
+sip-impl-Hasher-for-Sip-R-write_usize-returns g known =
+    pushed g.R-Rounds.c 8 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip128-impl-Hasher-for-Sip-R-write-returns {𝓁} : sip128-impl-Hasher-for-Sip-R-write-returns-goal {𝓁}
+sip128-impl-Hasher-for-Sip-R-write-returns g known =
+    wrote g.R-Rounds.c known.args.bytes.now known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.write.ensures.value)
+
+pub sip128-impl-Hasher-for-Sip-R-write_u8-returns {𝓁} : sip128-impl-Hasher-for-Sip-R-write_u8-returns-goal {𝓁}
+sip128-impl-Hasher-for-Sip-R-write_u8-returns g known =
+    pushed g.R-Rounds.c 1 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip128-impl-Hasher-for-Sip-R-write_u16-returns {𝓁} : sip128-impl-Hasher-for-Sip-R-write_u16-returns-goal {𝓁}
+sip128-impl-Hasher-for-Sip-R-write_u16-returns g known =
+    pushed g.R-Rounds.c 2 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip128-impl-Hasher-for-Sip-R-write_u32-returns {𝓁} : sip128-impl-Hasher-for-Sip-R-write_u32-returns-goal {𝓁}
+sip128-impl-Hasher-for-Sip-R-write_u32-returns g known =
+    pushed g.R-Rounds.c 4 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip128-impl-Hasher-for-Sip-R-write_u64-returns {𝓁} : sip128-impl-Hasher-for-Sip-R-write_u64-returns-goal {𝓁}
+sip128-impl-Hasher-for-Sip-R-write_u64-returns g known =
+    pushed g.R-Rounds.c 8 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)
+
+pub sip128-impl-Hasher-for-Sip-R-write_usize-returns {𝓁} : sip128-impl-Hasher-for-Sip-R-write_usize-returns-goal {𝓁}
+sip128-impl-Hasher-for-Sip-R-write_usize-returns g known =
+    pushed g.R-Rounds.c 8 known.args.number known.args.self.old known.fields_of-self.stream known.args.self.new
+      known.fields_of-self.is (known.end-self ∙ known.push.ensures.value)

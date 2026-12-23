@@ -1,0 +1,223 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The code takes up to 8 bytes at once, as one number. Here is why that's the same as a byte at a time.
+
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.siphasher.specs.Lemmas use next_place, push-full, push-more, write-append
+from Rattle.siphasher.specs.SipHash use Words, add, compress
+from Rattle.siphasher.specs.Stream use Sip, push, write
+from native.Bits use bit_and-two-pow-sub-one, two-pow-le-two-pow
+from native.Decide use dec_lt
+from native.List use drop, take, take-append-drop
+from native.Nat use div-div-eq-div-mul, pow-succ'
+from std.List use List, ◌++◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The tail with the number `x` on top of it
+abbrev pub filled : (x : ℕ) → Sip → ℕ
+filled x s = add s.tail (x * 2 ^ (8 * (s.len % 8)))
+
+-- `count` bytes that don't complete a word, and those that do
+abbrev pub with_more : (count x : ℕ) → Sip → Sip
+with_more count x s = record s { tail = filled x s; len = (s.len + count) % 2 ^ 64 }
+
+abbrev pub with_word : (c count x : ℕ) → Sip → Sip
+with_word c count x s =
+    record s {
+      v = compress c (filled x s) s.v;
+      tail = x / 2 ^ (64 - 8 * (s.len % 8));
+      len = (s.len + count) % 2 ^ 64;
+    }
+
+pub same_sip : {s t : Sip} → s.k0 ≡ t.k0 → s.k1 ≡ t.k1 → s.v ≡ t.v → s.tail ≡ t.tail → s.len ≡ t.len → s ≡ t
+same_sip a b c d e = λ i. record { k0 = a i; k1 = b i; v = c i; tail = d i; len = e i }
+
+split_product : (x p : ℕ) → x * p ≡ x % 256 * p + x / 256 * (p * 256)
+split_product x p =
+    let parts : x ≡ x % 256 + x / 256 * 256 = omega in ap (λ y. y * p) parts ∙ omega
+
+split_sum : (t x p : ℕ) → add (add t (x % 256 * p)) (x / 256 * (p * 256)) ≡ add t (x * p)
+split_sum t x p = omega (split_product x p)
+
+-- The lowest byte first, and then the others
+filled-push : (c x : ℕ) (s : Sip)
+    → s.len % 8 < 7
+    → filled (x / 256) (push c (x % 256) s) ≡ filled x s
+filled-push c x s room =
+    let place : (s.len + 1) % 2 ^ 64 % 8 ≡ suc (s.len % 8) = omega in
+    ap (λ it. filled (x / 256) it) (push-more c (x % 256) s room)
+    ∙ ap (λ p. add (add s.tail (x % 256 * 2 ^ (8 * (s.len % 8)))) (x / 256 * p))
+        (ap (λ k. 2 ^ (8 * k)) place ∙ next_place (s.len % 8))
+    ∙ split_sum s.tail x (2 ^ (8 * (s.len % 8)))
+
+low_bytes : (count x : ℕ) → x < 2 ^ (8 * suc count) → x / 256 < 2 ^ (8 * count)
+low_bytes count x small = omega (next_place count)
+
+-- The words have 64 bits.
+pub record Fits (s : Sip) : Type 0 where
+  pub tail : s.tail < 2 ^ 64
+  pub len : s.len < 2 ^ 64
+
+after-push : (c x : ℕ) (s : Sip) → s.len % 8 < 7 → Fits (push c x s)
+after-push c x s room = subst Fits (sym (push-more c x s room)) (record { tail = omega; len = omega })
+
+pub write-more : (c count x : ℕ) (s : Sip)
+    → s.len % 8 + count < 8
+    → x < 2 ^ (8 * count)
+    → Fits s
+    → write c (little_endian count x) s ≡ with_more count x s
+unfolding write
+write-more c zero x s room small fits =
+    let none : x ≡ 0 = omega in
+    same_sip refl refl refl
+      (sym (ap (λ y. filled y s) none ∙ omega fits.tail))
+      (omega fits.len)
+write-more c (suc count) x s room small fits =
+    let next : push c (x % 256) s ≡ with_more 1 (x % 256) s = push-more c (x % 256) s omega in
+    let its_len : (push c (x % 256) s).len ≡ (s.len + 1) % 2 ^ 64 = ap (λ it. it.len) next in
+    write-more c count (x / 256) (push c (x % 256) s) (omega (its_len, room)) (low_bytes count x small)
+      (after-push c (x % 256) s omega)
+    ∙ same_sip (ap (λ it. it.k0) next) (ap (λ it. it.k1) next) (ap (λ it. it.v) next)
+        (filled-push c x s omega) (omega its_len)
+
+-- What is left of `x` after the bytes that went into the word
+left_over : (count x : ℕ) → x / 256 / 2 ^ (8 * count) ≡ x / 2 ^ (8 * suc count)
+left_over count x =
+    div-div-eq-div-mul x 256 (2 ^ (8 * count)) ∙ ap (λ p. x / p) (omega (next_place count))
+
+-- The first byte doesn't complete the word.
+word-later : (c count x : ℕ) (s : Sip)
+    → s.len % 8 < 7
+    → with_word c count (x / 256) (push c (x % 256) s) ≡ with_word c (suc count) x s
+word-later c count x s room =
+    let next : push c (x % 256) s ≡ with_more 1 (x % 256) s = push-more c (x % 256) s room in
+    let its_len : (push c (x % 256) s).len ≡ (s.len + 1) % 2 ^ 64 = ap (λ it. it.len) next in
+    let place : 64 - 8 * ((push c (x % 256) s).len % 8) ≡ 8 * (7 - s.len % 8) = omega (its_len, room) in
+    let place_before : 8 * suc (7 - s.len % 8) ≡ 64 - 8 * (s.len % 8) = omega room in
+    same_sip (ap (λ it. it.k0) next) (ap (λ it. it.k1) next)
+      (ap (λ m. compress c m (push c (x % 256) s).v) (filled-push c x s room)
+        ∙ ap (λ it. compress c (filled x s) it.v) next)
+      (ap (λ k. x / 256 / 2 ^ k) place
+        ∙ left_over (7 - s.len % 8) x
+        ∙ ap (λ k. x / 2 ^ k) place_before)
+      (omega its_len)
+
+-- The first byte does, and the others start the next one.
+word-now : (c count x : ℕ) (s : Sip)
+    → s.len % 8 ≡ 7
+    → x / 256 < 2 ^ 64
+    → with_more count (x / 256) (push c (x % 256) s) ≡ with_word c (suc count) x s
+word-now c count x s last small =
+    let next : push c (x % 256) s
+        ≡ record s {
+          v = compress c (add s.tail (x % 256 * 2 ^ 56)) s.v;
+          tail = 0;
+          len = (s.len + 1) % 2 ^ 64;
+        } = push-full c (x % 256) s last in
+    let its_len : (push c (x % 256) s).len ≡ (s.len + 1) % 2 ^ 64 = ap (λ it. it.len) next in
+    let its_tail : (push c (x % 256) s).tail ≡ 0 = ap (λ it. it.tail) next in
+    let start : (push c (x % 256) s).len % 8 ≡ 0 = omega (its_len, last) in
+    let whole : add s.tail (x % 256 * 2 ^ 56) ≡ add s.tail (x * 2 ^ 56) = omega in
+    same_sip (ap (λ it. it.k0) next) (ap (λ it. it.k1) next)
+      (ap (λ it. it.v) next
+        ∙ ap (λ m. compress c m s.v) (whole ∙ ap (λ k. add s.tail (x * 2 ^ (8 * k))) (sym last)))
+      (ap (λ k. add (push c (x % 256) s).tail (x / 256 * 2 ^ (8 * k))) start
+        ∙ ap (λ t. add t (x / 256 * 1)) its_tail
+        ∙ omega small
+        ∙ ap (λ k. x / 2 ^ (64 - 8 * k)) (sym last))
+      (omega its_len)
+
+pub write-word : (c count x : ℕ) (s : Sip)
+    → 8 ≤ s.len % 8 + count
+    → count ≤ 8
+    → x < 2 ^ (8 * count)
+    → write c (little_endian count x) s ≡ with_word c count x s
+unfolding write
+write-word c zero x s full few small = absurd omega
+write-word c (suc count) x s full few small = elim (dec_lt (s.len % 8) 7) [
+    yes room ↦
+      let its_len : (push c (x % 256) s).len ≡ (s.len + 1) % 2 ^ 64 =
+        ap (λ it. it.len) (push-more c (x % 256) s room) in
+      write-word c count (x / 256) (push c (x % 256) s) (omega (its_len, room, full)) omega (low_bytes count x small)
+      ∙ word-later c count x s room
+  | no none ↦
+      let last : s.len % 8 ≡ 7 = omega in
+      let next = push-full c (x % 256) s last in
+      let its_len : (push c (x % 256) s).len ≡ (s.len + 1) % 2 ^ 64 = ap (λ it. it.len) next in
+      let its_tail : (push c (x % 256) s).tail ≡ 0 = ap (λ it. it.tail) next in
+      let rest : x / 256 < 2 ^ (8 * count) = low_bytes count x small in
+      let room : 2 ^ (8 * count) ≤ 2 ^ 64 = two-pow-le-two-pow (8 * count) 64 omega in
+      write-more c count (x / 256) (push c (x % 256) s) (omega (its_len, last, few)) rest
+        (record { tail = omega its_tail; len = omega its_len })
+      ∙ word-now c count x s last (omega (rest, room))
+  ]
+
+-- ---- The same in the words of the code
+
+pub place_is : (len : ℕ) → bit_and len 7 ≡ len % 8
+place_is = bit_and-two-pow-sub-one 3
+
+-- `(x >> 1) >> (63 - n)` is `x >> (64 - n)`, also for `n = 0`, where one shift can't do it.
+two_shifts : (x place : ℕ) → place < 8 → x / 2 / 2 ^ (63 - 8 * place) ≡ x / 2 ^ (64 - 8 * place)
+two_shifts x place few =
+    div-div-eq-div-mul x 2 (2 ^ (63 - 8 * place))
+    ∙ ap (λ p. x / p) (sym (pow-succ' 2 (63 - 8 * place)))
+    ∙ ap (λ k. x / 2 ^ k) (let next : suc (63 - 8 * place) ≡ 64 - 8 * place = omega in next)
+
+filled_is : (x place filled' : ℕ) (s : Sip)
+    → place ≡ s.len % 8
+    → filled' ≡ (s.tail + x * 2 ^ (8 * place) % 2 ^ 64) % 2 ^ 64
+    → filled' ≡ filled x s
+filled_is x place filled' s e f =
+    f ∙ omega ∙ ap (λ k. add s.tail (x * 2 ^ (8 * k))) e
+
+pub more_by : (c size x place filled' len' : ℕ) (s : Sip)
+    → place ≡ s.len % 8
+    → filled' ≡ (s.tail + x * 2 ^ (8 * place) % 2 ^ 64) % 2 ^ 64
+    → len' ≡ (s.len + size) % 2 ^ 64
+    → place + size < 8
+    → x < 2 ^ (8 * size)
+    → Fits s
+    → record s { tail = filled'; len = len' } ≡ write c (little_endian size x) s
+more_by c size x place filled' len' s e f g few small fits =
+    same_sip refl refl refl (filled_is x place filled' s e f) g
+    ∙ sym (write-more c size x s (omega (e, few)) small fits)
+
+pub word_by : (c size x place filled' tail' len' : ℕ) (v' : Words) (s : Sip)
+    → place ≡ s.len % 8
+    → filled' ≡ (s.tail + x * 2 ^ (8 * place) % 2 ^ 64) % 2 ^ 64
+    → v' ≡ compress c filled' s.v
+    → tail' ≡ x / 2 / 2 ^ (63 - 8 * place)
+    → len' ≡ (s.len + size) % 2 ^ 64
+    → 8 ≤ place + size
+    → size ≤ 8
+    → x < 2 ^ (8 * size)
+    → record { k0 = s.k0; k1 = s.k1; v = v'; tail = tail'; len = len' } ≡ write c (little_endian size x) s
+word_by c size x place filled' tail' len' v' s e f g h i full few small =
+    same_sip refl refl
+      (g ∙ ap (λ m. compress c m s.v) (filled_is x place filled' s e f))
+      (h ∙ two_shifts x place (omega e) ∙ ap (λ k. x / 2 ^ (64 - 8 * k)) e)
+      i
+    ∙ sym (write-word c size x s (omega (e, full)) few small)
+
+-- The loop of `write` takes 8 bytes that way.
+pub block_by : (c x shift filled' tail' len' : ℕ) (v' : Words) (s : Sip) (rest : List ℕ)
+    → shift ≡ 8 * (s.len % 8)
+    → filled' ≡ (s.tail + x * 2 ^ shift % 2 ^ 64) % 2 ^ 64
+    → v' ≡ compress c filled' s.v
+    → tail' ≡ x / 2 / 2 ^ (63 - shift)
+    → len' ≡ (s.len + 8) % 2 ^ 64
+    → x < 2 ^ 64
+    → little_endian 8 x ≡ take 8 rest
+    → write c (drop 8 rest) (record { k0 = s.k0; k1 = s.k1; v = v'; tail = tail'; len = len' }) ≡ write c rest s
+block_by c x shift filled' tail' len' v' s rest e f g h i small bytes =
+    let place : ℕ = s.len % 8 in
+    ap (write c (drop 8 rest))
+      (word_by c 8 x place filled' tail' len' v' s refl
+        (f ∙ ap (λ k. (s.tail + x * 2 ^ k % 2 ^ 64) % 2 ^ 64) e) g (h ∙ ap (λ k. x / 2 / 2 ^ (63 - k)) e) i omega
+        omega small)
+    ∙ sym (write-append c (little_endian 8 x) (drop 8 rest) s)
+    ∙ ap (λ it. write c (it ++ drop 8 rest) s) bytes
+    ∙ ap (λ it. write c it s) (take-append-drop 8 rest)

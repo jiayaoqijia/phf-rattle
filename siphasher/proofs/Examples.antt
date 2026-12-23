@@ -1,0 +1,47 @@
+-- Copyright 2026 The siphasher-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Known hashes, to check the definitions themselves. The proof checker computes them.
+
+from Prim.Native.Nat use ℕ
+from Rattle.siphasher.specs.SipHash use
+    absorb, compress, finalize, first_half, key_word, rounds, second_half, sip_round, siphash, siphash128, words
+from native.List use replicate, take
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- 0, 1, 2 and so on
+abbrev pub counting : List ℕ
+counting = [
+  0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
+]
+
+abbrev pub k0 : ℕ
+k0 = 0x0706050403020100
+
+abbrev pub k1 : ℕ
+k1 = 0x0f0e0d0c0b0a0908
+
+pub key_words : key_word 0 counting ≡ k0
+key_words = refl
+
+pub key_words' : key_word 1 counting ≡ k1
+key_words' = refl
+
+-- Appendix A of the paper: SipHash-2-4 of the bytes 0 to 14
+pub paper : siphash 2 4 k0 k1 (take 15 counting) ≡ 0xa129ca6149be45e5
+unfolding absorb compress finalize replicate rounds sip_round words
+paper = refl
+
+-- The others are from the tests of the Rust crate, which give the bytes of the hash, the lowest first.
+pub sip13 : siphash 1 3 k0 k1 (take 15 counting) ≡ 0xd320d86d2a519956
+unfolding absorb compress finalize replicate rounds sip_round words
+sip13 = refl
+
+pub wide13 : siphash128 1 3 k0 k1 [] ≡ record { h1 = 0xbea58827b2bc7ee7; h2 = 0x013030dd6adb62fd }
+unfolding absorb compress first_half replicate rounds second_half sip_round words
+wide13 = refl
+
+pub wide24 : siphash128 2 4 k0 k1 [] ≡ record { h1 = 0xe6a825ba047f81a3; h2 = 0x930255c71472f66d }
+unfolding absorb compress first_half replicate rounds second_half sip_round words
+wide24 = refl

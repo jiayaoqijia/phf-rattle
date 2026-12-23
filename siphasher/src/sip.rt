@@ -1,0 +1,153 @@
+// Copyright 2026 The siphasher-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! SipHash with a hash of 64 bits.
+
+use crate::rounds::{Rounds, Rounds13, Rounds24, Words, all_xor};
+use crate::stream::{Stream, key_bytes, key_words};
+use std::hash::Hasher;
+use std::marker::Model;
+
+/// SipHash with the rounds of `R`. A contract sees it as `specs.Sip`.
+pub struct Sip<R: Rounds> {
+    stream: Stream<R>,
+}
+
+/// SipHash-1-3.
+pub type SipHasher13 = Sip<Rounds13>;
+
+/// SipHash-2-4, which the paper recommends.
+pub type SipHasher24 = Sip<Rounds24>;
+
+/// SipHash-2-4.
+pub type SipHasher = Sip<Rounds24>;
+
+impl<R: Rounds> Clone for Sip<R> {
+    #[inline]
+    fn clone(&self) -> Sip<R> {
+        *self
+    }
+}
+
+impl<R: Rounds> Copy for Sip<R> {}
+
+impl<R: Rounds> Model for Sip<R> {
+    ghost Value = { specs.Sip };
+    ghost Sip = { λ stream. stream };
+}
+
+impl<R: Rounds> Default for Sip<R> {
+    ghost is_default = { λ it. it ≡ specs.new 0 0 };
+
+    #[inline]
+    fn default() -> Sip<R> {
+        Sip::new()
+    }
+}
+
+/// The last rounds.
+#[inline(always)]
+fn finalize<R: Rounds>(v: Words) -> u64
+    ensures { result ≡ specs.finalize R-Rounds.d v }
+{
+    all_xor(R::d_rounds(Words { v0: v.v0, v1: v.v1, v2: v.v2 ^ 0xff, v3: v.v3 }))
+}
+
+impl<R: Rounds> Sip<R> {
+    /// A hasher whose key is all zeros.
+    #[inline]
+    pub fn new() -> Sip<R>
+        ensures { result ≡ specs.new 0 0 }
+    {
+        Sip::new_with_keys(0, 0)
+    }
+
+    /// A hasher with a key of two words.
+    #[inline]
+    pub fn new_with_keys(key0: u64, key1: u64) -> Sip<R>
+        ensures { result ≡ specs.new key0 key1 }
+    {
+        let v = Words {
+            v0: key0 ^ 0x736f_6d65_7073_6575,
+            v1: key1 ^ 0x646f_7261_6e64_6f6d,
+            v2: key0 ^ 0x6c79_6765_6e65_7261,
+            v3: key1 ^ 0x7465_6462_7974_6573,
+        };
+        Sip { stream: Stream::fresh(key0, key1, v) }
+    }
+
+    /// A hasher with a key of 16 bytes.
+    #[inline]
+    pub fn new_with_key(key: &[u8; 16]) -> Sip<R>
+        ensures { result ≡ specs.new (specs.key_word 0 key.now) (specs.key_word 1 key.now) }
+    {
+        let (key0, key1) = key_words(key);
+        Sip::new_with_keys(key0, key1)
+    }
+
+    /// The key, as two words.
+    #[inline]
+    pub fn keys(&self) -> (u64, u64)
+        ensures { result ≡ (self.now.k0, self.now.k1) }
+    {
+        (self.stream.k0, self.stream.k1)
+    }
+
+    /// The key, as 16 bytes.
+    #[inline]
+    pub fn key(&self) -> [u8; 16]
+        ensures { result ≡ specs.key_bytes self.now.k0 self.now.k1 }
+    {
+        key_bytes(self.stream.k0, self.stream.k1)
+    }
+
+    /// The hash of what came so far and then these bytes. The hasher stays as it is.
+    #[inline]
+    pub fn hash(&self, bytes: &[u8]) -> u64
+        ensures { result ≡ specs.digest R-Rounds.c R-Rounds.d (specs.write R-Rounds.c bytes.now self.now) }
+    {
+        let mut stream = self.stream;
+        stream.write(bytes);
+        finalize::<R>(stream.closed())
+    }
+}
+
+impl<R: Rounds> Hasher for Sip<R> {
+    ghost state = { specs.hashing R-Rounds.c };
+    ghost digest = { specs.its_digest R-Rounds.c R-Rounds.d };
+
+    #[inline]
+    fn finish(&self) -> u64 {
+        finalize::<R>(self.stream.closed())
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        self.stream.write(bytes);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, number: u8) {
+        self.stream.push(number as u64, 1);
+    }
+
+    #[inline]
+    fn write_u16(&mut self, number: u16) {
+        self.stream.push(number as u64, 2);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, number: u32) {
+        self.stream.push(number as u64, 4);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, number: u64) {
+        self.stream.push(number, 8);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, number: usize) {
+        self.stream.push(number as u64, 8);
+    }
+}

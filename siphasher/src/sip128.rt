@@ -1,0 +1,241 @@
+// Copyright 2026 The siphasher-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! SipHash with a hash of 128 bits.
+
+use crate::rounds::{Rounds, Rounds13, Rounds24, Words, all_xor};
+use crate::stream::{Stream, key_bytes, key_words};
+use std::hash::Hasher;
+use std::marker::Model;
+
+/// A hash of 128 bits, in two halves. A contract sees it as `specs.Hash`.
+#[derive(Clone, Copy, Debug)]
+pub struct Hash128 {
+    pub h1: u64,
+    pub h2: u64,
+}
+
+impl Model for Hash128 {
+    ghost Value = { specs.Hash };
+    ghost Hash128 = { λ h1 h2. record { h1 = h1; h2 = h2 } };
+}
+
+impl PartialEq for Hash128 {
+    ghost eq = { specs.same_hash };
+
+    /// Compares both halves, and doesn't branch on the first one. Nothing is proved about how long it takes.
+    #[inline]
+    fn eq(&self, other: &Hash128) -> bool {
+        (self.h1 ^ other.h1) | (self.h2 ^ other.h2) == 0
+    }
+}
+
+impl Eq for Hash128 {}
+
+impl From<u128> for Hash128 {
+    ghost from_gives = { λ number hash. hash ≡ specs.hash_of number };
+
+    #[inline]
+    fn from(number: u128) -> Hash128 {
+        Hash128 { h1: (number & 0xffff_ffff_ffff_ffff) as u64, h2: (number >> 64) as u64 }
+    }
+}
+
+impl From<Hash128> for u128 {
+    ghost from_gives = { λ hash number. number ≡ specs.number_of hash };
+
+    #[inline]
+    fn from(hash: Hash128) -> u128 {
+        hash.as_u128()
+    }
+}
+
+impl Hash128 {
+    /// The 16 bytes, the lowest first.
+    #[inline]
+    pub fn as_bytes(&self) -> [u8; 16]
+        ensures { result ≡ specs.key_bytes self.now.h1 self.now.h2 }
+    {
+        key_bytes(self.h1, self.h2)
+    }
+
+    /// One number, with `h1` in its lower half.
+    #[inline]
+    pub fn as_u128(&self) -> u128
+        ensures { result ≡ specs.number_of self.now }
+    {
+        self.h1 as u128 + ((self.h2 as u128) << 64)
+    }
+
+    /// Both halves.
+    #[inline]
+    pub fn as_u64(&self) -> (u64, u64)
+        ensures { result ≡ (self.now.h1, self.now.h2) }
+    {
+        (self.h1, self.h2)
+    }
+}
+
+/// A hasher that can give 128 bits.
+pub trait Hasher128 {
+    ghost wide: { Self → specs.Hash };
+
+    fn finish128(&self) -> Hash128
+        ensures { result ≡ wide self.now };
+}
+
+/// SipHash with the rounds of `R`. A contract sees it as `specs.Sip`.
+pub struct Sip<R: Rounds> {
+    stream: Stream<R>,
+}
+
+/// SipHash-1-3 with 128 bits.
+pub type SipHasher13 = Sip<Rounds13>;
+
+/// SipHash-2-4 with 128 bits.
+pub type SipHasher24 = Sip<Rounds24>;
+
+/// SipHash-2-4 with 128 bits.
+pub type SipHasher = Sip<Rounds24>;
+
+impl<R: Rounds> Clone for Sip<R> {
+    #[inline]
+    fn clone(&self) -> Sip<R> {
+        *self
+    }
+}
+
+impl<R: Rounds> Copy for Sip<R> {}
+
+impl<R: Rounds> Model for Sip<R> {
+    ghost Value = { specs.Sip };
+    ghost Sip = { λ stream. stream };
+}
+
+impl<R: Rounds> Default for Sip<R> {
+    ghost is_default = { λ it. it ≡ specs.new_wide 0 0 };
+
+    #[inline]
+    fn default() -> Sip<R> {
+        Sip::new()
+    }
+}
+
+/// The last rounds, twice.
+#[inline(always)]
+fn finalize<R: Rounds>(v: Words) -> Hash128
+    ensures { result ≡ specs.finalize_wide R-Rounds.d v }
+{
+    let first = R::d_rounds(Words { v0: v.v0, v1: v.v1, v2: v.v2 ^ 0xee, v3: v.v3 });
+    let second = R::d_rounds(Words { v0: first.v0, v1: first.v1 ^ 0xdd, v2: first.v2, v3: first.v3 });
+    Hash128 { h1: all_xor(first), h2: all_xor(second) }
+}
+
+impl<R: Rounds> Sip<R> {
+    /// A hasher whose key is all zeros.
+    #[inline]
+    pub fn new() -> Sip<R>
+        ensures { result ≡ specs.new_wide 0 0 }
+    {
+        Sip::new_with_keys(0, 0)
+    }
+
+    /// A hasher with a key of two words.
+    #[inline]
+    pub fn new_with_keys(key0: u64, key1: u64) -> Sip<R>
+        ensures { result ≡ specs.new_wide key0 key1 }
+    {
+        let v = Words {
+            v0: key0 ^ 0x736f_6d65_7073_6575,
+            v1: key1 ^ 0x646f_7261_6e64_6f6d ^ 0xee,
+            v2: key0 ^ 0x6c79_6765_6e65_7261,
+            v3: key1 ^ 0x7465_6462_7974_6573,
+        };
+        Sip { stream: Stream::fresh(key0, key1, v) }
+    }
+
+    /// A hasher with a key of 16 bytes.
+    #[inline]
+    pub fn new_with_key(key: &[u8; 16]) -> Sip<R>
+        ensures { result ≡ specs.new_wide (specs.key_word 0 key.now) (specs.key_word 1 key.now) }
+    {
+        let (key0, key1) = key_words(key);
+        Sip::new_with_keys(key0, key1)
+    }
+
+    /// The key, as two words.
+    #[inline]
+    pub fn keys(&self) -> (u64, u64)
+        ensures { result ≡ (self.now.k0, self.now.k1) }
+    {
+        (self.stream.k0, self.stream.k1)
+    }
+
+    /// The key, as 16 bytes.
+    #[inline]
+    pub fn key(&self) -> [u8; 16]
+        ensures { result ≡ specs.key_bytes self.now.k0 self.now.k1 }
+    {
+        key_bytes(self.stream.k0, self.stream.k1)
+    }
+
+    /// The hash of what came so far and then these bytes. The hasher stays as it is.
+    #[inline]
+    pub fn hash(&self, bytes: &[u8]) -> Hash128
+        ensures { result ≡ specs.digest_wide R-Rounds.c R-Rounds.d (specs.write R-Rounds.c bytes.now self.now) }
+    {
+        let mut stream = self.stream;
+        stream.write(bytes);
+        finalize::<R>(stream.closed())
+    }
+}
+
+impl<R: Rounds> Hasher128 for Sip<R> {
+    ghost wide = { specs.digest_wide R-Rounds.c R-Rounds.d };
+
+    #[inline]
+    fn finish128(&self) -> Hash128 {
+        finalize::<R>(self.stream.closed())
+    }
+}
+
+impl<R: Rounds> Hasher for Sip<R> {
+    ghost state = { specs.hashing R-Rounds.c };
+    ghost digest = { specs.its_digest_wide R-Rounds.c R-Rounds.d };
+
+    /// The second half of the hash.
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.finish128().h2
+    }
+
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        self.stream.write(bytes);
+    }
+
+    #[inline]
+    fn write_u8(&mut self, number: u8) {
+        self.stream.push(number as u64, 1);
+    }
+
+    #[inline]
+    fn write_u16(&mut self, number: u16) {
+        self.stream.push(number as u64, 2);
+    }
+
+    #[inline]
+    fn write_u32(&mut self, number: u32) {
+        self.stream.push(number as u64, 4);
+    }
+
+    #[inline]
+    fn write_u64(&mut self, number: u64) {
+        self.stream.push(number, 8);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, number: usize) {
+        self.stream.push(number as u64, 8);
+    }
+}

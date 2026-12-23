@@ -1,0 +1,22 @@
+// Copyright 2026 The phf-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Perfect hash maps and sets, with the names and the results of the Rust crates `phf`, `phf_shared` and
+//! `phf_generator` 0.14.0, by Steven Fackler and the rust-phf contributors, under the MIT license. Its text is in
+//! `licenses/phf`. SipHash comes from siphasher-rattle, with its proofs.
+//!
+//! `specs/Lib.antt` says where a key's hash places it, and when a map is right.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod shared;
+pub mod generator;
+mod map;
+mod set;
+mod ordered_map;
+
+pub use map::Map;
+pub use set::Set;
+pub use ordered_map::OrderedMap;
+pub use shared::PhfHash;

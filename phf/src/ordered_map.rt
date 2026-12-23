@@ -1,0 +1,180 @@
+// Copyright 2026 The phf-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! An immutable map that keeps the order in which its entries were given: the place of a key holds the number of its
+//! entry.
+
+use crate::shared::{get_index, hash, HashKey, PhfHash};
+
+ghost { from native.List use get_elem? };
+
+/// An ordered map from the tables that the generator made; `specs.OrderedValid` says when they are right.
+#[derive(Drop)]
+pub struct OrderedMap<'a, K: 'a, V: 'a> {
+    pub key: HashKey,
+    pub disps: &'a [(u32, u32)],
+    pub idxs: &'a [usize],
+    pub entries: &'a [(K, V)],
+}
+
+impl<'a, K: PhfHash, V> OrderedMap<'a, K, V> {
+    /// The number of entries
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now.entries.now }
+    {
+        self.entries.len()
+    }
+
+    /// Whether there is no entry
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now.entries.now) 0 }
+    {
+        self.entries.len() == 0
+    }
+
+    /// The number of the key's entry. What it gives always names an entry with that key; if the map is right, it
+    /// finds the entry whenever there is one. It reads no place outside the tables, also when they are wrong.
+    pub fn get_index(&self, key: &K) -> Option<usize>
+        ensures entry {
+            (i : _) → result ≡ Some i → (e : _) × (get_elem? self.now.entries.now i ≡ Some e) × (e.0 ≡ key.now)
+        }
+        ensures found {
+            specs.OrderedValid K-PhfHash.encoding self.now.key self.now.disps.now self.now.idxs.now self.now.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.entries.now i ≡ Some e → e.0 ≡ key.now → result ≡ Some i
+        }
+    {
+        let count = self.disps.len() % 0x1_0000_0000;
+        let places = self.idxs.len() % 0x1_0000_0000;
+        if count == 0 || places == 0 {
+            return None;
+        }
+        let hashes = hash(key, &self.key);
+        let place = get_index(&hashes, self.disps, self.idxs.len()) as usize;
+        if place < self.idxs.len() {
+            let i = self.idxs[place];
+            if i < self.entries.len() && self.entries[i].0.phf_eq(key) {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// The entry of the key, as `get_index` finds it
+    pub fn get_entry(&self, key: &K) -> Option<&'a (K, V)>
+        ensures entry {
+            (e : _) → result ≡ Some e → (i : ℕ) × (get_elem? self.now.entries.now i ≡ Some e.now) × (e.now.0 ≡ key.now)
+        }
+        ensures found {
+            specs.OrderedValid K-PhfHash.encoding self.now.key self.now.disps.now self.now.idxs.now self.now.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.entries.now i ≡ Some e → e.0 ≡ key.now
+              → (r : _) × (result ≡ Some r) × (r.now ≡ e)
+        }
+    {
+        match self.get_index(key) {
+            Some(i) => {
+                if i < self.entries.len() {
+                    Some(&self.entries[i])
+                } else {
+                    None
+                }
+            }
+            None => None,
+        }
+    }
+
+    /// The value of the key
+    pub fn get(&self, key: &K) -> Option<&'a V>
+        ensures entry {
+            (v : _) → result ≡ Some v → (i : ℕ) × (get_elem? self.now.entries.now i ≡ Some (key.now, v.now))
+        }
+        ensures found {
+            specs.OrderedValid K-PhfHash.encoding self.now.key self.now.disps.now self.now.idxs.now self.now.entries.now
+              → (i : ℕ) → (v : _) → get_elem? self.now.entries.now i ≡ Some (key.now, v)
+              → (r : _) × (result ≡ Some r) × (r.now ≡ v)
+        }
+    {
+        match self.get_entry(key) {
+            Some(entry) => Some(&entry.1),
+            None => None,
+        }
+    }
+
+    /// The key of the map that is the same as `key`
+    pub fn get_key(&self, key: &K) -> Option<&'a K>
+        ensures entry { (k : _) → result ≡ Some k → k.now ≡ key.now }
+        ensures found {
+            specs.OrderedValid K-PhfHash.encoding self.now.key self.now.disps.now self.now.idxs.now self.now.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.entries.now i ≡ Some e → e.0 ≡ key.now
+              → (r : _) × (result ≡ Some r)
+        }
+    {
+        match self.get_entry(key) {
+            Some(entry) => Some(&entry.0),
+            None => None,
+        }
+    }
+
+    /// Whether the map has the key
+    pub fn contains_key(&self, key: &K) -> bool
+        ensures entry { result ≡ true → (i : ℕ) × (e : _) × (get_elem? self.now.entries.now i ≡ Some e) × (e.0 ≡ key.now) }
+        ensures found {
+            specs.OrderedValid K-PhfHash.encoding self.now.key self.now.disps.now self.now.idxs.now self.now.entries.now
+              → (i : ℕ) → (e : _) → get_elem? self.now.entries.now i ≡ Some e → e.0 ≡ key.now → result ≡ true
+        }
+    {
+        match self.get_index(key) {
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    /// The entry with this number
+    #[inline]
+    pub fn index(&self, index: usize) -> Option<&'a (K, V)>
+        ensures some { (e : _) → result ≡ Some e → get_elem? self.now.entries.now index ≡ Some e.now }
+        ensures none { result ≡ None → length self.now.entries.now ≤ index }
+    {
+        if index < self.entries.len() {
+            Some(&self.entries[index])
+        } else {
+            None
+        }
+    }
+
+    /// The entries, in their order
+    #[inline]
+    pub fn entries(&self) -> &'a [(K, V)]
+        ensures { result.now ≡ self.now.entries.now }
+    {
+        self.entries
+    }
+
+    /// Whether the map is right. It hashes every key once.
+    pub fn check(&self) -> bool
+        ensures {
+            result ≡ true
+              → specs.OrderedValid K-PhfHash.encoding self.now.key self.now.disps.now self.now.idxs.now self.now.entries.now
+        }
+    {
+        if self.entries.len() == 0 {
+            return true;
+        }
+        let count = self.disps.len() % 0x1_0000_0000;
+        let places = self.idxs.len() % 0x1_0000_0000;
+        if count == 0 || places == 0 {
+            return false;
+        }
+        let mut i: usize = 0;
+        while i < self.entries.len() {
+            let hashes = hash(&self.entries[i].0, &self.key);
+            let place = get_index(&hashes, self.disps, self.idxs.len()) as usize;
+            if self.idxs.len() <= place || self.idxs[place] != i {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+}

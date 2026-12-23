@@ -1,0 +1,68 @@
+-- Copyright 2026 The phf-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the hash of a key is, where it places the key, and when a map is right.
+
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, eqb, false, true, ℕ, ⊤, ◌%◌, ◌*◌, ◌++◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, length
+from native.List use get_elem?, get_or
+from Rattle.siphasher.specs use Hash, digest_wide, new_wide, write
+from Rattle.core.specs.Numbers.Bits use little_endian
+
+pub mod Lemmas
+
+-- SipHash-1-3 with 128 bits, keyed by (0, key), as phf_shared::hash runs it
+abbrev pub sip : (key : ℕ) → List ℕ → Hash
+sip key message = digest_wide 1 3 (write 1 message (new_wide 0 key))
+
+-- The three numbers of a hash
+pub record Hashes : Type 0 where
+  pub g : ℕ
+  pub f1 : ℕ
+  pub f2 : ℕ
+
+abbrev pub hashes_of : (key : ℕ) → List ℕ → Hashes
+hashes_of key message =
+    record { g = (sip key message).h1 / 2 ^ 32 % 2 ^ 32; f1 = (sip key message).h1 % 2 ^ 32; f2 = (sip key message).h2 % 2 ^ 32 }
+
+-- f2 + f1 * d1 + d2, in 32 bits
+abbrev pub displace : (f1 f2 d1 d2 : ℕ) → ℕ
+displace f1 f2 d1 d2 = ((d2 + f1 * d1 % 2 ^ 32) % 2 ^ 32 + f2) % 2 ^ 32
+
+-- The displacements that a hash picks
+abbrev pub disps_of : Hashes → List (ℕ × ℕ) → ℕ × ℕ
+disps_of h disps = get_or disps (h.g % (length disps % 2 ^ 32)) (0, 0)
+
+-- The place of a hash in a table of len places, with these displacements. It needs some displacements and some places,
+-- each fewer than 2 ^ 32 or a number of them that isn't a multiple of it.
+abbrev pub place : Hashes → List (ℕ × ℕ) → ℕ → ℕ
+place h disps len = displace h.f1 h.f2 (disps_of h disps).0 (disps_of h disps).1 % (len % 2 ^ 32)
+
+abbrev pub Fits : List (ℕ × ℕ) → ℕ → Type 0
+Fits disps len = (0 < length disps % 2 ^ 32) × (0 < len % 2 ^ 32)
+
+-- The place of a key's bytes
+abbrev pub place_of : (key : ℕ) → List (ℕ × ℕ) → ℕ → List ℕ → ℕ
+place_of key disps len message = place (hashes_of key message) disps len
+
+-- A map is right if each entry stands at the place of its key. Then no two entries have the same key.
+abbrev pub Valid : {K V : Type 0} → (K → List ℕ) → ℕ → List (ℕ × ℕ) → List (K × V) → Type 0
+Valid {K} {V} enc key disps entries =
+    (j : ℕ) → (e : K × V) → get_elem? entries j ≡ Some e
+      → Fits disps (length entries) × (place_of key disps (length entries) (enc e.0) ≡ j)
+
+-- An ordered map is right if each entry i is named by the place of its key in idxs.
+abbrev pub OrderedValid : {K V : Type 0} → (K → List ℕ) → ℕ → List (ℕ × ℕ) → List ℕ → List (K × V) → Type 0
+OrderedValid {K} {V} enc key disps idxs entries =
+    (i : ℕ) → (e : K × V) → get_elem? entries i ≡ Some e
+      → Fits disps (length idxs)
+        × (get_elem? idxs (place_of key disps (length idxs) (enc e.0)) ≡ Some i)
+
+-- What the generator gives is right for its keys: the place of key i names i in map.
+abbrev pub Generated : {K : Type 0} → (K → List ℕ) → List K → ℕ → List (ℕ × ℕ) → List ℕ → Type 0
+Generated {K} enc keys key disps map =
+    (length map ≡ length keys)
+      × ((i : ℕ) → (k : K) → get_elem? keys i ≡ Some k
+          → Fits disps (length keys) × (get_elem? map (place_of key disps (length keys) (enc k)) ≡ Some i))

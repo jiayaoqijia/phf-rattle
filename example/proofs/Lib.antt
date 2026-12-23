@@ -1,0 +1,25 @@
+-- Copyright 2026 The phf-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.phf.specs.Lemmas.Maps use valid-distinct
+from native.List use get_elem?
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from Rattle.example.crate.needs use same_key-returns-goal
+
+pub ruleset default_tactic = (auto, with_elements)
+
+-- `check` said that the map is right, and the keys of the two entries are the same, so `valid-distinct` says that the
+-- two are one.
+pub same_key-returns {𝓁} : same_key-returns-goal {𝓁}
+same_key-returns known is_true =
+    let entries_are : known.entries-entries.result.now ≡ known.args.map.now.entries.now =
+        known.entries-entries.ensures.value in
+    valid-distinct _ _ _ _ known.args.i known.args.j known.element-entries.value known.element-entries-2.value
+      (known.check.ensures.value known.if-not-check.is)
+      (ap (λ l. get_elem? l known.args.i) (sym entries_are) ∙ known.element-entries.is)
+      (ap (λ l. get_elem? l known.args.j) (sym entries_are) ∙ known.element-entries-2.is)
+      (known.phf_eq.ensures.same is_true)
